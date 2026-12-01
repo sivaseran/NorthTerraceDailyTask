@@ -5,7 +5,7 @@ import {
   getWeeklyTemplate,getSetupTasksForDate,getStaffAvailability,getTasksForDate,ensureTasksForDate,
   getSavedWeekdayAssignmentSnapshots,sundayEveningRotatorForDate,isSundayEveningRotationTime,
   ruleForDate,getTaskLifecycleRules,isLifecycleInactive,saveDayTaskEdit,
-  saveBulkDayEdits,saveBulkRecurringEdits,previewRecurringExceptions,saveMixedScheduleEdits,getSundayRotationConfig,
+  saveBulkDayEdits,saveBulkRecurringEdits,previewRecurringExceptions,previewScheduleExceptions,saveMixedScheduleEdits,getSundayRotationConfig,
   saveLifecycleAction,cancelTaskToday,createWeeklyMultiDayTask
 } from './store.js';
 import {getHotFoodConfig} from './hot-food-store.js';
@@ -13,6 +13,7 @@ import {getCleaningConfig,projectCleaningSchedule,getComplianceConfig,COMPLIANCE
 import {ensureHotFoodDay} from './hot-food-engine.js';
 import {escapeHtml,showToast,confirmAction,setButtonLoading,runActionOnce} from './ui.js';
 import {reportCategoryForTask} from './task-category.js';
+import {exceptionReviewHTML,setupExceptionReview,reviewChangeRows,FIELD_NAMES} from './exception-review.js';
 const $=s=>document.querySelector(s),clean=s=>escapeHtml(String(s??''));
 const HHMM=/^([01]\d|2[0-3]):[0-5]\d$/;
 const categories=['Daily Operations','Cleaning','Daily Safety','Weekly Safety','Temperature Log','SFBB','Hot Food'];
@@ -359,11 +360,32 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
           const target=nextWeekday(effective,day);
           setButtonLoading(saveEditButton,true,'Checking exceptions…');
           const conflicts=await reviewRead(previewComplianceRecurringExceptions(row.complianceRuleId,day,target),'Compliance exception review');
-          if(conflicts.length){const box=outer.querySelector('#ntEditConflicts');box.hidden=false;box.innerHTML=`<div class="nt-editor-warning">${conflicts.length} date-only exception(s): ${conflicts.map(x=>clean(x.date)).join(', ')}</div><label><input type="radio" name="ntSpecialReplace" value="keep" checked> Keep existing date-only edits</label><label><input type="radio" name="ntSpecialReplace" value="replace"> Replace date-only edits</label>`;}
+          let getSpecialChoices=()=>({});
+          if(conflicts.length){
+            const box=outer.querySelector('#ntEditConflicts');box.hidden=false;
+            const changes={...(Object.hasOwn(c,'assignedTo')?{assignedTo:entered.assignedTo}:{}),
+              ...(Object.hasOwn(c,'sourceTime')?{sourceTime:entered.sourceTime}:{}),
+              ...(Object.hasOwn(c,'slotId')?{slotId:entered.slotId}:{}),
+              ...(Object.hasOwn(c,'effortMinutes')?{effortMinutes:entered.effortMinutes}:{})};
+            const items=conflicts.map(x=>({key:`${row.complianceRuleId}|${x.date}`,date:x.date,taskName:x.taskName,
+              details:reviewChangeRows(changes,x,staffName),
+              description:'This Compliance task has a saved Date Only change. Keep its protected fields or approve only the listed field changes.',
+              keepLabel:'Keep this date’s existing exception. Unrelated fields may still follow the updated recurring rule.',
+              replaceTitle:'Apply changed fields on this date',replaceLabel:'Replace only the explicitly reviewed fields, leaving other one-date settings intact.'}));
+            box.innerHTML=exceptionReviewHTML(items,{prefix:'ntComplianceExceptions',title:'Compliance date exceptions',description:'Choose separately for each date before saving the recurring compliance rule.'})+
+              '<div class="nt-editor-actions"><button type="button" class="btn secondary" id="ntComplianceBack">Cancel review</button><button type="button" class="btn" id="ntComplianceApprove">Continue with these choices</button></div>';
+            getSpecialChoices=setupExceptionReview(box,items,{prefix:'ntComplianceExceptions'});
+            setButtonLoading(saveEditButton,false);
+            const proceed=await new Promise(resolve=>{
+              box.querySelector('#ntComplianceBack').onclick=()=>resolve(false);
+              box.querySelector('#ntComplianceApprove').onclick=()=>resolve(true);
+            });
+            if(!proceed){box.hidden=true;return;}
+          }
           setButtonLoading(saveEditButton,true,'Awaiting confirmation…');
           const ok=await confirmAction({title:'Update future compliance scheduling?',message:`Change ${name} every ${day} from ${target}?`,details:`Only date-only exceptions through ${addDaysISO(target,90)} are reviewed. Older protected exceptions and completed history remain unchanged. Task name and checklist stay in Compliance Checks.`,confirmText:'Save Recurrence'});if(!ok)return;
           setButtonLoading(saveEditButton,true,'Saving…');
-          await updateComplianceRecurringRule(row.complianceRuleId,day,{staffId:entered.assignedTo,time:entered.sourceTime,slotId:entered.slotId,effortMinutes:entered.effortMinutes},target,user,outer.querySelector('[name="ntSpecialReplace"]:checked')?.value==='replace');
+          await updateComplianceRecurringRule(row.complianceRuleId,day,{...(Object.hasOwn(c,'assignedTo')?{staffId:entered.assignedTo}:{}),...(Object.hasOwn(c,'sourceTime')?{time:entered.sourceTime}:{}),...(Object.hasOwn(c,'slotId')?{slotId:entered.slotId}:{}),...(Object.hasOwn(c,'effortMinutes')?{effortMinutes:entered.effortMinutes}:{})},target,user,getSpecialChoices());
         }else if(scope.value==='future'){
           const effective=outer.querySelector('#ntEditEffective').value;
           if(!/^\d{4}-\d{2}-\d{2}$/.test(effective)||effective<todayISO())throw new Error('Choose a current or future recurring effective date.');
@@ -528,24 +550,49 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
     const entries=[...pending.values()],box=$('#ntPendingReviewBox');box.hidden=false;
     if(entries.some(e=>['once','skip'].includes(e.scope)&&!isDateOnlyAllowed(e.date)))return box.innerHTML='<p class="nt-editor-error">A Date Only change is outside the 90-day limit. Remove it from the pending queue.</p>';
     try{
-      const groups=new Map();
-      for(const e of entries.filter(e=>e.scope==='future')){
-        const key=e.effectiveFrom;
-        if(!groups.has(key))groups.set(key,[]);
-        groups.get(key).push({templateTaskId:e.templateTaskId,day:e.day,changes:e.changes});
-      }
-      const result=(await reviewRead(Promise.all([...groups].map(([date,edits])=>previewRecurringExceptions(edits,date))),'Pending exception review')).flat();
-      const warnings=[...new Set(result.map(x=>`${x.date} · ${x.taskName}`))];
+      const exceptions=await reviewRead(previewScheduleExceptions(entries),'Pending exception review');
+      const exceptionItems=exceptions.map(x=>{
+        const relevant=entries.filter(e=>e.templateTaskId===x.templateTaskId&&(
+          e.scope==='future'&&dayKey(x.date)===e.day&&x.date>=e.effectiveFrom||
+          e.scope==='rename'&&x.date>=e.effectiveFrom||
+          e.scope==='lifecycle'&&x.date>=e.date));
+        const proposed=Object.assign({},...relevant.map(e=>e.changes||(
+          e.scope==='rename'?{taskName:e.newName}:
+          e.scope==='lifecycle'?{status:['end','pause'].includes(e.type)?'cancelled':'pending'}:{})));
+        const previousFields=Array.isArray(x.dayOnlyFields)&&x.dayOnlyFields.length?x.dayOnlyFields:[];
+        const overlap=Object.keys(proposed).filter(key=>previousFields.includes(key)||key==='assignedTo'&&previousFields.includes('assignedName'));
+        return {key:`${x.templateTaskId}|${x.date}`,taskName:x.taskName,date:x.date,
+          details:reviewChangeRows(proposed,x,staffName),
+          description:overlap.length?`The saved exception protects: ${previousFields.map(y=>FIELD_NAMES[y]||y).join(', ')}. Your proposed change overlaps ${overlap.map(y=>FIELD_NAMES[y]||y).join(', ')}.`:
+            'This date has an existing exception. The default keeps its protected fields while applying unrelated recurring changes.',
+          keepLabel:'Protect the saved Date Only fields. Other, non-conflicting recurring edits can still apply.',
+          replaceTitle:'Replace the conflicting fields on this date',
+          replaceLabel:'Apply only the proposed changed fields to this date. Other one-date overrides remain protected.'};
+      });
+      const proposedSummaries=entries.map(e=>{
+        const tpl=templates.find(t=>t.id===e.templateTaskId);
+        const when=e.scope==='future'?nextWeekday(e.effectiveFrom,e.day):e.date||e.effectiveFrom;
+        const before=tpl&&when?ruleForDate(tpl,when)||{}:{};
+        const oldFields={...before,assignedTo:before.assigneeId};
+        const description=e.scope==='future'?`Every ${e.day} from ${e.effectiveFrom}`:
+          e.scope==='rename'?`All scheduled weekdays from ${e.effectiveFrom}`:
+          e.scope==='lifecycle'?`${e.type} from ${e.date}`:e.scope==='skip'?`Skip ${e.date}`:`${e.day}, ${e.date}`;
+        const changed=e.changes|| (e.scope==='rename'?{taskName:e.newName}:e.scope==='lifecycle'?{status:e.type}:{});
+        return `<article class="nt-review-form-summary"><b>${clean(e.taskName||tpl?.taskName||'Task')}</b>
+          <small>${clean(description)}</small>${reviewChangeRows(changed,oldFields,staffName)}</article>`;
+      });
       box.innerHTML=`<h3>Review all ${entries.length} changes</h3>
-        <p class="nt-editor-note">One confirmed save applies these changes as an atomic Firestore transaction. Past completed records remain untouched.</p>
-        <div class="nt-pending-review-list">${entries.map(e=>`<div><b>${clean(e.taskName||'Task')}</b><small>${clean(e.scope==='future'?`Every ${e.day} from ${e.effectiveFrom}`:e.scope==='rename'?`Global rename from ${e.effectiveFrom}`:e.scope==='lifecycle'?`${e.type} from ${e.date}`:`${e.scope} · ${e.date}`)}</small><small>${clean(e.changes?JSON.stringify(e.changes):e.newName||'')}</small></div>`).join('')}</div>
-        ${warnings.length?`<div class="nt-editor-warning">${warnings.length} existing one-date exception(s) found: ${warnings.slice(0,10).map(clean).join(' · ')}<label><input type="checkbox" id="ntPendingReplace"> Replace exceptions within the 90-day review window</label></div>`:''}
-        <div class="nt-editor-actions"><button type="button" class="btn secondary" id="ntPendingBack">Keep editing</button><button type="button" class="btn" id="ntPendingCommit">Confirm Save All (${entries.length})</button></div><div class="nt-editor-error" id="ntPendingError"></div>`;
+        <p class="nt-review-summary">Review each change and any conflicting Date Only arrangements below. Nothing is written to Firebase until you confirm. All completed history stays protected.</p>
+        <div class="nt-pending-review-list">${proposedSummaries.join('')}</div>
+        ${exceptionReviewHTML(exceptionItems,{prefix:'ntPendingException',title:'Existing Date Only exceptions',description:'Choose separately for each date. Keep is selected by default; replacements affect only explicitly shown fields.'})}
+        <div class="nt-editor-actions"><button type="button" class="btn secondary" id="ntPendingBack">Keep editing</button><button type="button" class="btn" id="ntPendingCommit">Confirm Save All (${entries.length})</button></div>
+        <div class="nt-editor-error" id="ntPendingError" role="alert"></div>`;
+      const getChoices=setupExceptionReview(box,exceptionItems,{prefix:'ntPendingException'});
       box.querySelector('#ntPendingBack').onclick=()=>box.hidden=true;
       box.querySelector('#ntPendingCommit').onclick=()=>runActionOnce(box.querySelector('#ntPendingCommit'),async()=>{
         const b=box.querySelector('#ntPendingCommit');setButtonLoading(b,true,'Saving changes…');
         try{
-          await saveMixedScheduleEdits(entries,user,{replaceExceptions:Boolean(box.querySelector('#ntPendingReplace')?.checked)});
+          await saveMixedScheduleEdits(entries,user,{exceptionDecisions:getChoices(),exceptionSnapshots:Object.fromEntries(exceptions.map(x=>[`${x.templateTaskId}|${x.date}`,x]))});
           pending.clear();box.hidden=true;showToast(`${entries.length} changes saved together.`,`success`);
           await loadWeek();await refreshDay();
         }catch(error){box.querySelector('#ntPendingError').textContent=error.message||'Save failed. No changes removed from pending queue.';}
@@ -605,13 +652,13 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
       })),'Bulk availability review')).flat();
     }catch(e){showToast(e.message||'Review failed. Nothing saved.','error',{duration:10000});return;}
     const beforeAfter=edits.map(c=>{const tpl=templates.find(t=>t.id===c.templateTaskId),date=scope==='future'?nextWeekday(effective,c.day):dateOf(c.day),rule=ruleForDate(tpl,date)||{};
-      const lines=Object.entries(changes).map(([key,value])=>{const before=key==='assignedTo'?staffName(rule.assigneeId):rule[key]??tpl[key]??'—';return `${key}: ${String(before)} → ${key==='assignedTo'?staffName(value):String(value)}`;});return {c,tpl,date,lines};});
+      const before={...rule,assignedTo:rule.assigneeId};return {c,tpl,date,details:reviewChangeRows(changes,before,staffName)};});
     box.hidden=false;
     box.innerHTML=`<div class="nt-editor-section"><h3>Review ${edits.length} changes</h3>
       <p>Changing <b>${clean(Object.keys(changes).join(', '))}</b></p>
       <p>Scope: <b>${scope==='future'?'Future recurrence from '+clean(effective):'These dates only'}</b></p><p class="nt-editor-note">${scope==='future'?'Exception review ends '+clean(addDaysISO(effective,90))+'; existing exceptions beyond that date remain protected.':'Date Only limit: '+clean(dateOnlyMaxISO())+'.'}</p>
-      <div class="nt-bulk-review-list">${beforeAfter.map(x=>`<div>${clean(x.tpl?.taskName)} · ${x.c.day} (${x.date}) <small>${x.lines.map(clean).join('<br>')}</small></div>`).join('')}</div>
-      ${conflicts.length?`<div class="nt-editor-warning">${conflicts.length} one-day exceptions: ${conflicts.slice(0,12).map(x=>clean(x.date+' '+x.taskName)).join(' · ')}</div><label><input type="radio" name="ntBulkConflict" value="keep" checked> Keep All</label><label><input type="radio" name="ntBulkConflict" value="replace"> Replace All</label>`:''}
+      <div class="nt-bulk-review-list">${beforeAfter.map(x=>`<div><b>${clean(x.tpl?.taskName)} · ${x.c.day} (${x.date})</b>${x.details}</div>`).join('')}</div>
+      ${conflicts.length?`<div class="nt-review-form-summary"><b>${conflicts.length} existing one-day exception(s)</b><p class="nt-review-hint">You can choose Keep or Replace for each affected task/date in the final Review &amp; Save All screen. Adding these bulk edits does not replace any exception.</p></div>`:''}
       ${warnings.length?`<div class="nt-editor-warning">Rota / workload warnings (saving allowed): ${[...new Set(warnings)].map(clean).join(' · ')}</div>`:''}
       <p class="nt-editor-note">Date-only changes are limited to 90 days ahead. Recurring rules continue indefinitely. Existing exceptions outside the review window and completed history stay untouched.</p>
       <div class="nt-editor-actions"><button type="button" id="ntBulkBack" class="btn secondary">Back</button><button type="button" id="ntBulkCommit" class="btn">Confirm & Save</button></div><div class="nt-editor-error"></div></div>`;

@@ -81,74 +81,153 @@ export function isSundayEveningRotationTime(date,clock,config=null,templateTaskI
   const time=hmToMinutes(clock),start=hmToMinutes(rule.start||'13:30'),end=hmToMinutes(rule.end||'22:00');
   return time!==null&&start!==null&&end!==null&&time>=start&&time<end;
 }
-export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end,taskIds},actor){
+// A Sunday rotation configuration must not be lost merely because future
+// snapshots cannot be reconciled. Configuration + explicit recurring-assignment
+// approvals are saved first in one short transaction. Existing pending Sunday
+// rows are reconciled afterwards and failures are reported separately.
+export async function previewSundayRotationChange({effectiveFrom,staffIds,start,end,taskIds}){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)||dayKey(effectiveFrom)!=='Sun')throw new Error('Choose a Sunday effective date.');
+  const [templates,users,oldConfig]=await Promise.all([getWeeklyTemplate(),getUsers(),getSundayRotationConfig()]);
+  const byId=new Map(templates.map(t=>[t.id,t]));
+  const manual=[];
+  for(const id of taskIds){
+    const template=byId.get(id),rule=template&&ruleForDate(template,effectiveFrom);
+    if(rule?.rotationAssignmentOverride)manual.push({key:`manual|${id}`,templateTaskId:id,
+      taskName:rule.taskName||template.taskName,date:effectiveFrom,
+      oldStaff:users.find(p=>p.id===rule.assigneeId)?.name||rule.assigneeName||'Previously assigned staff',
+      newStaff:users.find(p=>p.id===staffIds[0])?.name||'First rotating staff'});
+  }
+  const dates=Array.from({length:13},(_,i)=>addDaysISO(effectiveFrom,i*7));
+  const dated=[]; let readWarning='';
+  try{
+    const snaps=await Promise.all(dates.map(date=>getDocs(query(collection(db,'dailyTasks'),where('date','==',date)))));
+    for(let i=0;i<dates.length;i++)for(const row of snaps[i].docs){
+      const d=row.data();if(!taskIds.includes(d.templateTaskId)||!d.dayOnlyOverride||d.status!=='pending')continue;
+      const template=byId.get(d.templateTaskId),rule=template&&ruleForDate(template,dates[i]);
+      if(!rule||rule.active===false||!isSundayEveningRotationTime(dates[i],rule.sourceTime||'',{versions:[{effectiveFrom,anchor:effectiveFrom,start,end,staffIds,taskIds}]},d.templateTaskId))continue;
+      const expected=staffIds[i%staffIds.length];
+      dated.push({key:`date|${row.id}`,id:row.id,templateTaskId:d.templateTaskId,date:dates[i],
+        taskName:d.taskName||template.taskName,oldStaff:d.assignedName||'Current assignment',
+        newStaff:users.find(p=>p.id===expected)?.name||expected,
+        fields:Array.isArray(d.dayOnlyFields)?d.dayOnlyFields:[],
+        sourceTime:d.sourceTime||'',assignedTo:d.assignedTo||'',status:d.status});
+    }
+  }catch(error){readWarning=`Could not preview future one-date exceptions: ${error.code||error.message||error}. Existing exceptions will be protected.`;}
+  return {manual,dated,readWarning};
+}
+
+function rotationApprovedSundaySchedule(template,effectiveFrom){
+  const schedule=structuredClone(template.schedule||{}),current=ruleForDate(template,effectiveFrom),old=normaliseVersions(schedule.Sun);
+  if(!current||current.active===false)throw new Error(`Sunday task ${template.taskName} has no active schedule on ${effectiveFrom}.`);
+  const kept=old.filter(v=>v.effectiveFrom!==effectiveFrom).map(v=>({...v}));
+  // Approval is only for this task's Sunday recurring ownership. All unrelated
+  // weekdays and all historical rule versions stay untouched.
+  const before=kept.filter(v=>v.effectiveFrom<effectiveFrom).sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+  if(before)before.effectiveTo=addDaysISO(effectiveFrom,-1);
+  const later=kept.filter(v=>v.effectiveFrom>effectiveFrom).sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom))[0];
+  const entry={...current,effectiveFrom,active:true,rotationAssignmentOverride:false};
+  if(later)entry.effectiveTo=addDaysISO(later.effectiveFrom,-1);
+  // Existing future manager versions are part of the specifically approved
+  // recurring Sunday choice; later manager edits can set the flag again.
+  schedule.Sun={versions:[...kept.map(v=>v.effectiveFrom>=effectiveFrom?{...v,rotationAssignmentOverride:false}:v),entry]
+    .sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom))};
+  return schedule;
+}
+
+export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end,taskIds,approveManualTaskIds=[],replaceDateExceptions=[]},actor){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)||effectiveFrom<todayISO()||dayKey(effectiveFrom)!=='Sun')throw new Error('Effective date must be a current or future Sunday.');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||start>=end)throw new Error('Enter a valid Sunday shift time range.');
-  if(!Array.isArray(staffIds)||staffIds.length<1||new Set(staffIds).size!==staffIds.length||!Array.isArray(taskIds)||new Set(taskIds).size!==taskIds.length)throw new Error('Choose a unique staff rotation and task selection.');
-  const [people,templates]=await Promise.all([getUsers(),getWeeklyTemplate()]);
+  if(!Array.isArray(staffIds)||!staffIds.length||new Set(staffIds).size!==staffIds.length||!Array.isArray(taskIds)||new Set(taskIds).size!==taskIds.length)throw new Error('Choose a unique staff rotation and task selection.');
+  const [people,templates,oldConfig]=await Promise.all([getUsers(),getWeeklyTemplate(),getSundayRotationConfig()]);
   const validPeople=new Set(people.filter(p=>p.active!==false&&['staff','assignee'].includes(p.role)).map(p=>p.id));
-  if(staffIds.some(id=>!validPeople.has(id)))throw new Error('A selected member is inactive or no longer exists. Refresh Sunday Rotation.');
-  const validTasks=new Set(templates.map(t=>t.id));
-  if(taskIds.some(id=>!validTasks.has(id)))throw new Error('A selected task no longer exists. Refresh Sunday Rotation.');
-  const ref=doc(db,'system','sundayRotation'),auditId=`sunday_rotation_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
-  const incoming={effectiveFrom,anchor:effectiveFrom,staffIds:[...staffIds],start,end,taskIds:[...taskIds]};
-  // Existing future Sunday snapshots may already have been generated by a
-  // manager preview. Reassign only untouched pending rows together with the
-  // rotation configuration, so the tablet and Weekly Editor agree immediately.
-  // A completed task, explicit date edit, or manager-assigned weekday is never
-  // reassigned here. No historical row is queried or modified.
-  const previousConfig=await getSundayRotationConfig();
-  const versions=[...(previousConfig.versions||defaultSundayRotationConfig().versions).filter(v=>v.effectiveFrom!==effectiveFrom),incoming]
-    .sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
-  const newConfig={versions};
-  const upcoming=Array.from({length:13},(_,i)=>addDaysISO(effectiveFrom,i*7));
-  const [coverRules,snapshots]=await Promise.all([
-    getShiftCoverRules(),
-    Promise.all(upcoming.map(date=>getDocs(query(collection(db,'dailyTasks'),where('date','==',date)))))
-  ]);
+  if(staffIds.some(id=>!validPeople.has(id)))throw new Error('A selected member is inactive or no longer exists. Reload Sunday Rotation.');
   const byId=new Map(templates.map(t=>[t.id,t]));
-  const pending=[];
-  for(let i=0;i<upcoming.length;i++){
-    const date=upcoming[i];
-    for(const d of snapshots[i].docs){
-      const row=d.data(),tpl=byId.get(row.templateTaskId);
-      if(!tpl||row.status!=='pending'||row.dayOnlyOverride||row.shiftCoverScope==='date')continue;
-      const rule=ruleForDate(tpl,date);
-      if(!rule||rule.active===false||rule.rotationAssignmentOverride)continue;
-      const wasRotating=isSundayEveningRotationTime(date,rule.sourceTime||'',previousConfig,tpl.id);
-      const nowRotating=isSundayEveningRotationTime(date,rule.sourceTime||'',newConfig,tpl.id);
-      if(!wasRotating&&!nowRotating)continue;
-      const base=await resolveAssignee(rule,people);
-      const rotId=nowRotating?sundayEveningRotatorForDate(date,newConfig):'';
-      const rotPerson=nowRotating?people.find(p=>p.id===rotId):null;
-      const owner=nowRotating?{id:rotId,name:rotPerson?.name||'Sunday rotation'}:base;
-      const covered=applyShiftCoverRulesToRow({slotId:rule.slotId||'',assignedTo:owner.id,assignedName:owner.name},date,coverRules,people);
-      if(row.assignedTo!==covered.assignedTo||row.assignedName!==covered.assignedName||row.originalAssignedTo!==owner.id){
-        pending.push({ref:d.ref,patch:{assignedTo:covered.assignedTo,assignedName:covered.assignedName,
-          originalAssignedTo:owner.id,originalAssignedName:owner.name,shiftCoverRuleId:covered.shiftCoverRuleId||'',
-          updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''}});
-      }
-    }
-  }
-  if(pending.length>280)throw new Error('Too many existing Sunday records for one safe update. Choose a later effective Sunday or contact the app administrator. Nothing saved.');
+  if(taskIds.some(id=>!byId.has(id)))throw new Error('A selected task no longer exists. Reload Sunday Rotation.');
+  const approved=[...new Set(approveManualTaskIds)].filter(id=>taskIds.includes(id));
+  const allowedDates=[...new Set(replaceDateExceptions.map(x=>typeof x==='string'?x:`${x.date}|${x.id}`))].filter(x=>/^\d{4}-\d{2}-\d{2}\|/.test(x));
+  const dateExpectations=new Map(replaceDateExceptions.filter(x=>x&&typeof x==='object').map(x=>[`${x.date}|${x.id}`,x]));
+  const incoming={effectiveFrom,anchor:effectiveFrom,staffIds:[...staffIds],start,end,taskIds:[...taskIds],approvedManualTaskIds:approved};
+  const configRef=doc(db,'system','sundayRotation');
+  const auditId=`sunday_rotation_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+  const templateRefs=approved.map(id=>doc(db,'weeklyTemplates',id));
+  // A short, bounded transaction stores the actual user selection without
+  // depending on Firestore permissions for up to 13 future days of dailyTasks.
   await runTransaction(db,async tx=>{
-    // Firestore requires all transactional reads before any writes.
-    const [previous,...rows]=await Promise.all([tx.get(ref),...pending.map(x=>tx.get(x.ref))]);
-    const existing=previous.exists()?(previous.data().versions||[]):defaultSundayRotationConfig().versions;
-    const current=[...existing.filter(v=>v.effectiveFrom!==effectiveFrom),incoming].sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
-    // Do not overwrite a different manager's concurrently saved rotation.
-    if(JSON.stringify(existing)!==JSON.stringify(previousConfig.versions||defaultSundayRotationConfig().versions))
-      throw new Error('Sunday rotation was changed by another manager. Refresh and review before saving.');
-    tx.set(ref,{versions:current,updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''});
+    const [prior,...tplSnaps]=await Promise.all([tx.get(configRef),...templateRefs.map(ref=>tx.get(ref))]);
+    const existing=prior.exists()?(prior.data().versions||[]):defaultSundayRotationConfig().versions;
+    if(JSON.stringify(existing)!==JSON.stringify(oldConfig.versions||defaultSundayRotationConfig().versions))
+      throw new Error('Sunday rotation was changed by another manager. Reload and review.');
+    const versions=[...existing.filter(v=>v.effectiveFrom!==effectiveFrom),incoming].sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
+    tplSnaps.forEach((snap,i)=>{if(!snap.exists())throw new Error('A selected task was removed. Reload and review.');});
+    tx.set(configRef,{versions,updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''});
+    tplSnaps.forEach((snap,i)=>tx.update(templateRefs[i],{schedule:rotationApprovedSundaySchedule({id:snap.id,...snap.data()},effectiveFrom),updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''}));
     tx.set(doc(db,'taskManagerAudit',auditId),{type:'sunday_rotation_changed',previous:existing,added:incoming,
-      pendingSundayRowsUpdated:pending.length,actorId:actor?.id||'',at:serverTimestamp()});
-    pending.forEach((x,i)=>{
-      const row=rows[i];
-      if(row.exists()&&row.data().status==='pending'&&!row.data().dayOnlyOverride&&row.data().shiftCoverScope!=='date')
-        tx.update(x.ref,x.patch);
-    });
+      approvedManualTaskIds:approved,requestedDateExceptions:allowedDates,actorId:actor?.id||'',at:serverTimestamp()});
   });
-  return incoming;
+  // The configuration is now durably committed. Future task syncing is a
+  // separate, retryable step. A failure MUST NOT claim the config was unsaved.
+  let updated=0,protectedCount=0,skipped=0;const syncErrors=[];
+  const savedConfig={versions:[...(oldConfig.versions||defaultSundayRotationConfig().versions).filter(v=>v.effectiveFrom!==effectiveFrom),incoming]};
+  const dates=Array.from({length:13},(_,i)=>addDaysISO(effectiveFrom,i*7));
+  let coverRules=[];try{coverRules=await getShiftCoverRules();}catch(e){
+    syncErrors.push(`Shift cover lookup failed. No existing tasks were refreshed: ${e.code||e.message||e}`);
+    return {saved:true,updated:0,protectedCount:0,skipped:0,syncErrors,selectedTasks:taskIds.length};
+  }
+  const futureReads=await Promise.all(dates.map(async date=>{
+    try{return {date,snap:await getDocs(query(collection(db,'dailyTasks'),where('date','==',date)))};}
+    catch(error){return {date,error};}
+  }));
+  for(const {date,snap,error:readError} of futureReads){
+    try{
+      if(readError)throw readError;
+      const patches=[];
+      const rotId=sundayEveningRotatorForDate(date,savedConfig),rotUser=people.find(p=>p.id===rotId);
+      for(const d of snap.docs){
+        const row=d.data(),template=byId.get(row.templateTaskId);
+        if(!template||row.status!=='pending')continue;
+        const rule=ruleForDate(template,date);
+        if(!rule||rule.active===false)continue;
+        const before=isSundayEveningRotationTime(date,rule.sourceTime||'',oldConfig,template.id)&&!rule.rotationAssignmentOverride;
+        const after=isSundayEveningRotationTime(date,rule.sourceTime||'',savedConfig,template.id)&&(!rule.rotationAssignmentOverride||approved.includes(template.id));
+        if(!before&&!after)continue;
+        const requestedReplace=after&&allowedDates.includes(`${date}|${d.id}`);
+        if((row.dayOnlyOverride&&!requestedReplace)||row.shiftCoverScope==='date'){protectedCount++;continue;}
+        const base=await resolveAssignee(rule,people);
+        const owner=after?{id:rotId,name:rotUser?.name||'Sunday rotation'}:base;
+        const covered=applyShiftCoverRulesToRow({slotId:rule.slotId||'',assignedTo:owner.id,assignedName:owner.name},date,coverRules,people);
+        const patch={assignedTo:covered.assignedTo,assignedName:covered.assignedName,
+          originalAssignedTo:owner.id,originalAssignedName:owner.name,shiftCoverRuleId:covered.shiftCoverRuleId||'',
+          updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''};
+        if(row.dayOnlyOverride&&requestedReplace){
+          if(row.status!=='pending')continue;
+          const fields=Array.isArray(row.dayOnlyFields)?row.dayOnlyFields.filter(f=>!['assignedTo','assignedName'].includes(f)):[];
+          patch.dayOnlyOverride=fields.length>0;patch.dayOnlyFields=fields;
+        }
+        if(row.assignedTo!==patch.assignedTo||row.assignedName!==patch.assignedName||row.originalAssignedTo!==patch.originalAssignedTo||requestedReplace)patches.push({ref:d.ref,patch});
+        else skipped++;
+      }
+      for(let i=0;i<patches.length;i+=35){
+        const group=patches.slice(i,i+35);
+        const n=await runTransaction(db,async tx=>{
+          const snaps=await Promise.all(group.map(x=>tx.get(x.ref)));
+          let touched=0;
+          for(let j=0;j<group.length;j++){
+            const row=snaps[j];if(!row.exists()||row.data().status!=='pending'||row.data().shiftCoverScope==='date')continue;
+            const identity=`${date}|${group[j].ref.id}`;
+            if(row.data().dayOnlyOverride&&!allowedDates.includes(identity))continue;
+            const expected=dateExpectations.get(identity);
+            if(expected&&(row.data().assignedTo!==expected.assignedTo||row.data().sourceTime!==expected.sourceTime||
+              JSON.stringify(row.data().dayOnlyFields||[])!==JSON.stringify(expected.fields||[]))){
+              syncErrors.push(`${date}: a Date Only exception changed after review; the task was kept.`);continue;
+            }
+            tx.update(group[j].ref,group[j].patch);touched++;
+          }
+          return touched;
+        });updated+=n;
+      }
+    }catch(error){syncErrors.push(`${date}: ${error.code||error.message||error}`);}
+  }
+  return {saved:true,updated,protectedCount,skipped,syncErrors,selectedTasks:taskIds.length};
 }
 
 export function weekStartISO(value){
@@ -1069,7 +1148,7 @@ export const percent=rows=>rows.length?Math.round(rows.filter(t=>t.status==='com
 // date-only changes, skips, lifecycle changes and global task renames.
 // All records are re-read by the transaction; a concurrent completion aborts
 // rather than being overwritten. Historical completions are always immutable.
-export async function saveMixedScheduleEdits(entries,actor,{replaceExceptions=false}={}){
+export async function saveMixedScheduleEdits(entries,actor,{replaceExceptions=false,exceptionDecisions={},exceptionSnapshots={}}={}){
   if(!Array.isArray(entries)||!entries.length||entries.length>80)throw new Error('Choose 1–80 changes for one save.');
   const scopes=new Set(['future','once','skip','lifecycle','rename']);
   for(const e of entries){
@@ -1190,19 +1269,51 @@ export async function saveMixedScheduleEdits(entries,actor,{replaceExceptions=fa
       const renamed=renames.filter(e=>e.templateTaskId===x.templateTaskId&&x.date>=e.effectiveFrom&&x.date<=recurringReviewEndISO(e.effectiveFrom))
         .sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
       const patch={};
+      const exceptionKey=`${x.templateTaskId}|${x.date}`;
+      const wantsReplace=exceptionDecisions[exceptionKey]==='replace'||
+        (replaceExceptions&&exceptionDecisions[exceptionKey]!=='keep');
+      const expected=exceptionSnapshots[exceptionKey];
+      if(x.dayOnlyOverride&&wantsReplace&&expected&&
+        (x.assignedTo!==expected.assignedTo||x.sourceTime!==expected.sourceTime||
+         JSON.stringify(x.dayOnlyFields||[])!==JSON.stringify(expected.dayOnlyFields||[])))
+        throw new Error(`The Date Only exception on ${x.date} was changed by another manager. Review again before replacing it. Nothing was saved.`);
+      // A date-only override protects only its explicitly overridden fields.
+      // If the legacy record does not identify fields, conservatively protect
+      // all proposed changes until the manager explicitly chooses Replace.
+      const overrideKnown=Array.isArray(x.dayOnlyFields)&&x.dayOnlyFields.length>0;
+      const protectedFields=new Set(overrideKnown?x.dayOnlyFields:['assignedTo','assignedName','sourceTime','slotId','effortMinutes','taskName','reportCategory','photoRequired','active','status']);
+      const replacedFields=new Set();
       for(const e of changes){
-        if(x.dayOnlyOverride&&!replaceExceptions)continue;
-        Object.assign(patch,e.changes);
-        if(Object.hasOwn(e.changes,'assignedTo'))patch.assignedName=names.get(e.changes.assignedTo)||'Unassigned';
-        if(e.changes.active===false&&x.status!=='cancelled')Object.assign(patch,{status:'cancelled',cancelReason:'Removed from current schedule',cancelledAt:serverTimestamp()});
-        if(e.changes.active===true&&x.status==='cancelled'&&x.cancelReason==='Removed from current schedule')Object.assign(patch,{status:'pending',cancelledAt:null});
+        const allowed={};
+        for(const [field,value] of Object.entries(e.changes||{})){
+          if(x.dayOnlyOverride&&!wantsReplace&&protectedFields.has(field))continue;
+          allowed[field]=value;
+          if(x.dayOnlyOverride&&wantsReplace&&protectedFields.has(field))replacedFields.add(field);
+        }
+        Object.assign(patch,allowed);
+        if(Object.hasOwn(allowed,'assignedTo')){
+          patch.assignedName=names.get(allowed.assignedTo)||'Unassigned';
+          if(x.dayOnlyOverride&&wantsReplace)replacedFields.add('assignedName');
+        }
+        if(allowed.active===false&&x.status!=='cancelled')Object.assign(patch,{status:'cancelled',cancelReason:'Removed from current schedule',cancelledAt:serverTimestamp()});
+        if(allowed.active===true&&x.status==='cancelled'&&x.cancelReason==='Removed from current schedule')Object.assign(patch,{status:'pending',cancelledAt:null});
       }
-      if(!x.dayOnlyOverride||replaceExceptions){if(renamed.length)patch.taskName=renamed.at(-1).newName.trim();}
+      if(renamed.length&&(!x.dayOnlyOverride||wantsReplace||!protectedFields.has('taskName'))){
+        patch.taskName=renamed.at(-1).newName.trim();
+        if(x.dayOnlyOverride&&wantsReplace)replacedFields.add('taskName');
+      }
       for(const e of life.filter(e=>e.templateTaskId===x.templateTaskId&&x.date>=e.date&&x.date<=recurringReviewEndISO(e.date))){
+        if(x.dayOnlyOverride&&!wantsReplace)continue;
         if(['end','pause'].includes(e.type)&&(e.type!=='pause'||x.date<=e.until)&&x.status!=='cancelled')Object.assign(patch,{status:'cancelled',cancelReason:'Removed from current schedule',cancelledAt:serverTimestamp()});
         if(['restart','resume'].includes(e.type)&&x.status==='cancelled'&&x.cancelReason==='Removed from current schedule')Object.assign(patch,{status:'pending',cancelledAt:null});
+        if(x.dayOnlyOverride&&wantsReplace)replacedFields.add('status');
       }
-      if(x.dayOnlyOverride&&replaceExceptions&&changes.length){patch.dayOnlyOverride=false;patch.dayOnlyFields=[];}
+      if(x.dayOnlyOverride&&wantsReplace&&replacedFields.size){
+        const remaining=(Array.isArray(x.dayOnlyFields)?x.dayOnlyFields:[]).filter(f=>!replacedFields.has(f));
+        // Unknown legacy overrides are never entirely removed implicitly.
+        patch.dayOnlyOverride=remaining.length>0||!overrideKnown;
+        if(overrideKnown)patch.dayOnlyFields=remaining;
+      }
       if(Object.keys(patch).length)patches.set(ref.path,{...patch,updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''});
     }
     for(const e of entries.filter(e=>['once','skip'].includes(e.scope))){
@@ -1219,7 +1330,7 @@ export async function saveMixedScheduleEdits(entries,actor,{replaceExceptions=fa
       patches.set(ref.path,{...patch,updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''});
     }
     for(const [path,patch] of patches){const ref=allRefs.find(r=>r.path===path);if(ref)tx.update(ref,patch);}
-    tx.set(doc(db,'taskManagerAudit',auditId),{type:'schedule_queue_applied',edits:entries,replaceExceptions,actorId:actor?.id||'',at:serverTimestamp()});
+    tx.set(doc(db,'taskManagerAudit',auditId),{type:'schedule_queue_applied',edits:entries,replaceExceptions,exceptionDecisions,actorId:actor?.id||'',at:serverTimestamp()});
   });
   return {changed:entries.length};
 }
@@ -1287,6 +1398,31 @@ async function getRecurringCandidateDocs(changes){
   }
   return docs;
 }
+// One shared exception discovery path for future recurring changes, global
+// renames and lifecycle actions. Read only; never modifies Firestore.
+export async function previewScheduleExceptions(entries){
+  const items=entries.filter(e=>['future','rename','lifecycle'].includes(e.scope));
+  if(!items.length)return [];
+  const ids=[...new Set(items.map(e=>e.templateTaskId))];
+  const snapshots=await getRecurringCandidateDocs(ids.map(templateTaskId=>({templateTaskId})));
+  const result=[];
+  for(const docSnap of snapshots){
+    const row=docSnap.data(),date=row.date;
+    if(!date||date<todayISO()||!row.dayOnlyOverride||['completed','cancelled'].includes(row.status))continue;
+    const eligible=items.some(e=>e.templateTaskId===row.templateTaskId&&(
+      e.scope==='future'&&dayKey(date)===e.day&&date>=e.effectiveFrom&&date<=recurringReviewEndISO(e.effectiveFrom)||
+      e.scope==='rename'&&date>=e.effectiveFrom&&date<=recurringReviewEndISO(e.effectiveFrom)||
+      e.scope==='lifecycle'&&date>=e.date&&date<=recurringReviewEndISO(e.date)
+    ));
+    if(!eligible)continue;
+    result.push({id:docSnap.id,templateTaskId:row.templateTaskId,date,taskName:row.taskName,
+      sourceTime:row.sourceTime,assignedTo:row.assignedTo,assignedName:row.assignedName,
+      slotId:row.slotId,effortMinutes:row.effortMinutes,reportCategory:row.reportCategory,
+      photoRequired:row.photoRequired,dayOnlyFields:row.dayOnlyFields,status:row.status});
+  }
+  return result.sort((a,b)=>a.date.localeCompare(b.date)||a.taskName.localeCompare(b.taskName));
+}
+
 export async function previewRecurringExceptions(changes,effectiveFrom){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)||effectiveFrom<todayISO())throw new Error('Choose a current or future recurring effective date.');
   const reviewEnd=recurringReviewEndISO(effectiveFrom);
@@ -1295,7 +1431,7 @@ export async function previewRecurringExceptions(changes,effectiveFrom){
   return docs.map(d=>({id:d.id,...d.data()})).filter(x=>
     typeof x.date==='string'&&x.date>=effectiveFrom&&x.date<=reviewEnd&&x.dayOnlyOverride&&
     !['completed','cancelled'].includes(x.status)&&wanted.has(`${x.templateTaskId}|${dayKey(x.date)}`)
-  ).map(x=>({id:x.id,date:x.date,taskName:x.taskName}));
+  ).map(x=>({id:x.id,templateTaskId:x.templateTaskId,date:x.date,taskName:x.taskName,sourceTime:x.sourceTime,slotId:x.slotId,assignedTo:x.assignedTo,assignedName:x.assignedName,effortMinutes:x.effortMinutes,reportCategory:x.reportCategory,photoRequired:x.photoRequired,dayOnlyFields:x.dayOnlyFields,status:x.status}));
 }
 export async function saveBulkDayEdits(entries,actor){
   if(!entries.length||entries.length>180)throw new Error('Choose between 1 and 180 task/date changes for one atomic save.');

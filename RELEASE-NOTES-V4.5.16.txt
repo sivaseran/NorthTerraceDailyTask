@@ -1,0 +1,63 @@
+NORTH TERRACE DAILY TASK — V4.5.16 (1 December 2026)
+
+CONSOLIDATED CORRECTION TO V4.5.15
+
+1) Sunday Rotation — reliable task selection saving
+   - Save the effective-dated rotation configuration (staff order, task IDs and any
+     explicitly approved recurring Sunday manager-assignment replacements) in a
+     short Firestore transaction BEFORE reconciling existing future daily tasks.
+   - If future task refresh is rejected, report "configuration saved, task sync
+     incomplete" instead of falsely showing that the selection was not saved.
+   - Show the underlying Firebase error code and message if the configuration
+     transaction itself fails. Leave the unsaved selections in the screen.
+   - Restore the correct effective-date version on reload, including checked tasks.
+   - Review conflicts for manually assigned recurring Sunday tasks and Date Only
+     exceptions; Keep is the default, replacing is explicit per task/date.
+   - Approved recurring Sunday replacements create a new effective-dated Sunday
+     assignment rule without editing previous Sunday history or other weekdays.
+   - Reconcile up to 13 upcoming Sundays in bounded transactional groups;
+     never rewrite completed tasks, shift-cover date exceptions or Date Only
+     exceptions that the manager has not approved.
+   - A stale Date Only exception is protected and reported, not overwritten.
+
+2) Weekly Editor / Bulk Editor — high contrast, field-by-field review
+   - Readable previous/new values with meaningful labels instead of raw JSON.
+   - Each existing Date Only exception gets its own Keep/Replace selection.
+   - "Keep all" and "Replace all" remain available for convenience, but Keep
+     is the default and each decision is editable.
+   - Only fields approved for replacement are changed. Unrelated Date Only
+     overrides survive, and a non-conflicting recurring field can still update.
+   - If another manager changes an approved exception after review, the atomic
+     save is rejected and the manager must review again.
+   - Bulk editing retains staging and one Review & Save All path; any detected
+     exceptions are decided during the final review, not in a premature prompt.
+
+3) Compliance recurring edits — same exception-choice presentation
+   - Per-date Keep/Replace for affected pending compliance instances.
+   - Preserve unrelated Date Only fields and historical completed results.
+
+UNCHANGED
+   - General View, Hot Food, staff app, Cleaning Rotation, normal staff
+     availability and other special-task modules.
+   - Existing Firestore data; no reset, deletion or data migration.
+   - Rolling 90-day Date Only limits, history and prior audit records.
+
+IMPORTANT LIMITATION
+   - This release was verified with local browser and simulated-Firestore tests.
+     The production Firestore security rules and real device writes are NOT
+     covered by those tests. In case of a production "permission-denied" on
+     system/sundayRotation, Firestore policy must be checked by an authorised
+     administrator. The app now surfaces the precise error instead of hiding it.
+   - Shift Cover has its existing task-specific review and save behaviour; the
+     shared exception review is integrated into Weekly, Bulk, Compliance and
+     Sunday Rotation in this release. Do not imply Shift Cover was redesigned.
+
+SAFE DEPLOYMENT
+   - Back up existing GitHub main and Firebase before uploading.
+   - Upload the CONTENTS of the NorthTerraceDailyTask-main folder from the full
+     ZIP to the existing GitHub repository root, preserving subfolders.
+   - Wait for GitHub Pages success and hard refresh Manager.
+   - In Sunday Rotation set effective Sunday 2026-12-06 and confirm the intended
+     A. Prakash > Pragash > Suku > Gobind sequence and six selected tasks.
+   - Review manager-owned Sunday exceptions, save, reload and verify selections.
+   - Test one non-critical weekly Date Only conflict and reload to verify.

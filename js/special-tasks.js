@@ -125,22 +125,42 @@ export async function ensureComplianceTasks(date){
 }
 export async function previewComplianceRecurringExceptions(key,day,effectiveFrom){
   const all=await getDocs(query(collection(db,'dailyTasks'),where('date','>=',effectiveFrom),where('date','<=',addDaysISO(effectiveFrom,90))));
-  return all.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.specialType==='compliance'&&x.complianceRuleId===key&&dayName(x.date)===day&&x.dayOnlyOverride&&!['completed','cancelled'].includes(x.status)).map(x=>({id:x.id,date:x.date,taskName:x.taskName}));
+  return all.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.specialType==='compliance'&&x.complianceRuleId===key&&dayName(x.date)===day&&x.dayOnlyOverride&&!['completed','cancelled'].includes(x.status)).map(x=>({id:x.id,date:x.date,taskName:x.taskName,assignedTo:x.assignedTo,assignedName:x.assignedName,sourceTime:x.sourceTime,slotId:x.slotId,effortMinutes:x.effortMinutes,dayOnlyFields:x.dayOnlyFields}));
 }
 // Permanent compliance changes live in the Compliance module, not ordinary weekly templates.
-export async function updateComplianceRecurringRule(key,day,changes,effectiveFrom,actor,replaceExceptions=false){
+export async function updateComplianceRecurringRule(key,day,changes,effectiveFrom,actor,exceptionDecisions={}){
   if(!DOW.includes(day)||!key||effectiveFrom<todayISO())throw new Error('Choose a valid future date.');
-  const cfg=await getComplianceConfig();const overrides={...(cfg.scheduleOverrides||{})};
+  const cfg=await getComplianceConfig(),overrides={...(cfg.scheduleOverrides||{})};
   overrides[key]={...(overrides[key]||{}),[day]:{...(overrides[key]?.[day]||{}),...changes,effectiveFrom}};
+  // Compliance has its own master configuration; preserve previous versioned
+  // definitions and date-only exceptions when updating future instances.
   await saveComplianceConfig({...cfg,scheduleOverrides:overrides},actor);
-  // Update pending future occurrences without changing completed records or date-only exceptions.
   const all=await getDocs(query(collection(db,'dailyTasks'),where('date','>=',effectiveFrom),where('date','<=',addDaysISO(effectiveFrom,90))));
-  const people=await getUsers();for(const snap of all.docs){const t=snap.data();if(t.specialType!=='compliance'||t.complianceRuleId!==key||dayName(t.date)!==day||['completed','cancelled'].includes(t.status)||(t.dayOnlyOverride&&!replaceExceptions))continue;
-    const next={updatedAt:serverTimestamp()};if(t.dayOnlyOverride&&replaceExceptions){next.dayOnlyOverride=false;next.dayOnlyFields=[];}if(changes.staffId!==undefined){next.assignedTo=changes.staffId;next.assignedName=people.find(x=>x.id===changes.staffId)?.name||'Unassigned';}if(changes.time!==undefined)next.sourceTime=changes.time;if(changes.slotId!==undefined)next.slotId=changes.slotId;if(changes.effortMinutes!==undefined)next.effortMinutes=changes.effortMinutes;
-    await updateDoc(snap.ref,next);
+  const people=await getUsers();
+  let touched=0;
+  for(const snap of all.docs){
+    const t=snap.data();
+    if(t.specialType!=='compliance'||t.complianceRuleId!==key||dayName(t.date)!==day||['completed','cancelled'].includes(t.status))continue;
+    const replace=exceptionDecisions[`${t.complianceRuleId}|${t.date}`]==='replace';
+    const protectedFields=Array.isArray(t.dayOnlyFields)&&t.dayOnlyFields.length?t.dayOnlyFields:['assignedTo','assignedName','sourceTime','slotId','effortMinutes'];
+    const next={updatedAt:serverTimestamp()},replaced=[];
+    const canChange=field=>!t.dayOnlyOverride||replace||!protectedFields.includes(field);
+    if(changes.staffId!==undefined&&canChange('assignedTo')){
+      next.assignedTo=changes.staffId;next.assignedName=people.find(x=>x.id===changes.staffId)?.name||'Unassigned';
+      if(t.dayOnlyOverride&&replace)replaced.push('assignedTo','assignedName');
+    }
+    if(changes.time!==undefined&&canChange('sourceTime')){next.sourceTime=changes.time;if(t.dayOnlyOverride&&replace)replaced.push('sourceTime');}
+    if(changes.slotId!==undefined&&canChange('slotId')){next.slotId=changes.slotId;if(t.dayOnlyOverride&&replace)replaced.push('slotId');}
+    if(changes.effortMinutes!==undefined&&canChange('effortMinutes')){next.effortMinutes=changes.effortMinutes;if(t.dayOnlyOverride&&replace)replaced.push('effortMinutes');}
+    if(replaced.length&&Array.isArray(t.dayOnlyFields)&&t.dayOnlyFields.length){
+      const remaining=t.dayOnlyFields.filter(f=>!replaced.includes(f));next.dayOnlyFields=remaining;next.dayOnlyOverride=remaining.length>0;
+    }
+    if(Object.keys(next).length>1){await updateDoc(snap.ref,next);touched++;}
   }
-  await audit('compliance_recurring_change',{key,day,effectiveFrom,changes},actor?.name||'Manager');
+  await audit('compliance_recurring_change',{key,day,effectiveFrom,changes,exceptionDecisions,touched},actor?.name||'Manager');
+  return {changed:touched};
 }
+
 export async function ensureSpecialTasksForDate(date){
   await ensureCleaningTasks(date);await ensureComplianceTasks(date);
   // Cover affects a pending occurrence only; the stored recurring assignment

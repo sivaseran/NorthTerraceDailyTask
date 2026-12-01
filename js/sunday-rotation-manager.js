@@ -2,9 +2,10 @@
    Never changes staff availability, completed tasks, or task history. */
 import {
   todayISO,addDaysISO,dayKey,ruleForDate,getWeeklyTemplate,getSundayRotationConfig,
-  sundayRotationVersionForDate,sundayEveningRotatorForDate,saveSundayRotationConfig
+  sundayRotationVersionForDate,sundayEveningRotatorForDate,previewSundayRotationChange,saveSundayRotationConfig
 } from './store.js';
 import {escapeHtml,showToast,confirmAction,setButtonLoading} from './ui.js';
+import {exceptionReviewHTML,setupExceptionReview} from './exception-review.js';
 
 const $=id=>document.getElementById(id);
 const safe=s=>escapeHtml(String(s??''));
@@ -53,11 +54,11 @@ export function initSundayRotationManager({user,getPeople,onSaved=async()=>{}}){
     try{
       const [config,weekly]=await Promise.all([getSundayRotationConfig(),getWeeklyTemplate()]);
       templates=weekly;version=sundayRotationVersionForDate(config,nextSunday(todayISO()))||config.versions?.[0];
-      order=[...(version?.staffIds||[])];
       const chosen=$('ntSundayEffective').value||nextSunday(todayISO());
       $('ntSundayEffective').value=chosen<todayISO()?nextSunday(todayISO()):chosen;
       $('ntSundayEffective').min=nextSunday(todayISO());
       version=sundayRotationVersionForDate(config,$('ntSundayEffective').value)||version;
+      order=[...(version?.staffIds||[])];
       $('ntSundayStart').value=version?.start||'13:30';$('ntSundayEnd').value=version?.end||'22:00';
       // Legacy rotation has no explicit task opt-in list; initially show the
       // currently eligible tasks selected. The first save makes the scope explicit.
@@ -65,7 +66,7 @@ export function initSundayRotationManager({user,getPeople,onSaved=async()=>{}}){
         const r=ruleForDate(t,$('ntSundayEffective').value);
         return r?.active!==false&&r&&!r.rotationAssignmentOverride&&r.sourceTime>='13:30'&&r.sourceTime<'22:00';
       }).map(t=>t.id));
-      dirty=false;ready=true;paint();message.textContent='This panel changes only future Sunday rotation rules. Existing staff availability and completed tasks stay unchanged.';
+      dirty=false;ready=true;paint();message.textContent='Choose Sunday tasks, then review any manual or one-date exceptions before saving. Unrelated staff availability remains unchanged.';
     }catch(err){message.textContent='Could not load the Sunday rotation: '+(err.message||err);ready=false;}
     panel.hidden=false;
   }
@@ -83,27 +84,73 @@ export function initSundayRotationManager({user,getPeople,onSaved=async()=>{}}){
     if(input.checked)selectedTasks.add(input.dataset.rotationTask);else selectedTasks.delete(input.dataset.rotationTask);
     dirty=true;displayPreview();
   });
-  ['ntSundayStart','ntSundayEnd','ntSundayEffective'].forEach(id=>$(id).addEventListener('change',()=>{dirty=true;paint();}));
+  ['ntSundayStart','ntSundayEnd','ntSundayEffective'].forEach(id=>$(id).addEventListener('change',()=>{dirty=true;paint();$('ntSundayReview').hidden=true;}));
   $('ntSundaySave').onclick=async()=>{
     if(!ready)return showToast('Load the Sunday rotation first.','warning');
-    const v=getProposed(),button=$('ntSundaySave'),status=$('ntSundayStatus');
+    const v=getProposed(),button=$('ntSundaySave'),status=$('ntSundayStatus'),review=$('ntSundayReview');
     if(!v.effectiveFrom||v.effectiveFrom<todayISO()||dayKey(v.effectiveFrom)!=='Sun')return showToast('Choose a current or future Sunday.','warning');
-    if(!HHMM.test(v.start)||!HHMM.test(v.end)||v.start>=v.end)return showToast('Enter a valid shift start and end.','warning');
+    if(!HHMM.test(v.start)||!HHMM.test(v.end)||v.start>=v.end)return showToast('Enter a valid Sunday start and end time.','warning');
     if(!v.staffIds.length)return showToast('Choose at least one staff member.','warning');
     if(v.taskIds.some(id=>!templates.some(t=>t.id===id)))return showToast('Task selection is out of date. Refresh the page.','warning');
-    if(!v.taskIds.length){
-      const ok=await confirmAction({title:'No Sunday tasks selected',message:'No tasks will be automatically reassigned by the new Sunday rotation.',confirmText:'Continue'});
-      if(!ok)return;
-    }
-    const ok=await confirmAction({title:'Save future Sunday rotation?',message:`From ${v.effectiveFrom}, rotate ${v.staffIds.length} staff members for ${v.taskIds.length} selected task(s).`,details:'This does not update Staff Availability, change explicitly assigned task owners, overwrite completed records, or delete past rotation rules.',confirmText:'Save Rotation'});
-    if(!ok)return;
-    setButtonLoading(button,true,'Saving…');
+    setButtonLoading(button,true,'Reviewing…');
+    let preview;
     try{
-      await saveSundayRotationConfig(v,user);
-      dirty=false;status.textContent='✓ Sunday rotation saved. The upcoming Sunday preview now reflects the saved sequence.';
-      showToast('Sunday rotation saved.','success');await load();await onSaved();
-    }catch(err){status.textContent='Sunday rotation was NOT saved: '+(err.message||err);showToast('Sunday rotation save failed.','error');}
-    finally{setButtonLoading(button,false);}
+      preview=await previewSundayRotationChange(v);
+    }catch(error){
+      status.className='nt-rotation-error';
+      status.textContent='Could not review Sunday rotation: '+(error.code?`${error.code}: `:'')+(error.message||error);
+      setButtonLoading(button,false);return;
+    }
+    setButtonLoading(button,false);
+    const manualItems=preview.manual.map(x=>({key:x.key,taskName:x.taskName,date:'Every Sunday from '+v.effectiveFrom,
+      description:`Previous recurring assignee: ${x.oldStaff}. New rotating assignee on ${v.effectiveFrom}: ${x.newStaff}.`,
+      keepLabel:'Keep the previously manager-assigned Sunday employee. The task stays in the selected list but this rule is protected.',
+      replaceTitle:'Enable Sunday rotation for this task',
+      replaceLabel:'Approve rotation instead of the previous recurring Sunday assignee. Other weekdays and historical completions stay unchanged.'}));
+    const dateItems=preview.dated.map(x=>({key:x.key,taskName:x.taskName,date:x.date,
+      description:`Existing one-date assignee: ${x.oldStaff}. Rotating employee: ${x.newStaff}. Existing time: ${x.sourceTime||'Not recorded'}.`,
+      keepLabel:'Keep this specific date’s saved assignment. The rotation still applies to other eligible Sundays.',
+      replaceTitle:'Use the rotation on this date',
+      replaceLabel:'Replace only the staff assignment for this date. Keep any separate time, effort and other one-date changes.'}));
+    review.hidden=false;
+    review.innerHTML=`<div class="nt-review-plan"><h4>Review Sunday Rotation</h4>
+      <p><b>Effective:</b> ${safe(v.effectiveFrom)} · <b>Staff in sequence:</b> ${v.staffIds.length} · <b>Selected tasks:</b> ${v.taskIds.length} · <b>Hours:</b> ${safe(v.start)}–${safe(v.end)}</p>
+      <p class="nt-review-hint">Selected tasks: ${v.taskIds.length?v.taskIds.map(id=>safe(templates.find(t=>t.id===id)?.taskName||id)).join(' · '):'None. No tasks will automatically rotate.'}</p>
+      ${preview.readWarning?`<p class="nt-review-error">${safe(preview.readWarning)} You can save with all unavailable exceptions protected, but cannot approve replacing unreviewed one-date records.</p>`:''}
+      ${exceptionReviewHTML([...manualItems,...dateItems],{prefix:'ntSunException',title:'Assignment exceptions',description:'Select Keep or Replace for each conflict. Keep is selected by default. Manager recurring assignments are changed only with explicit approval.'})}
+      <p class="nt-review-safety">The configuration is saved first. Existing pending Sunday records are then synchronised; a synchronisation error will be reported separately without losing the selected task list.</p>
+      <div class="nt-editor-actions"><button id="ntSundayBack" type="button" class="btn secondary">Back to editing</button>
+      <button id="ntSundayCommit" type="button" class="btn">Confirm & Save Sunday Rotation</button></div>
+      <div id="ntSundayReviewError" class="nt-review-error" role="alert"></div></div>`;
+    const choices=setupExceptionReview(review,[...manualItems,...dateItems],{prefix:'ntSunException'});
+    review.querySelector('#ntSundayBack').onclick=()=>{review.hidden=true;};
+    review.querySelector('#ntSundayCommit').onclick=async()=>{
+      const commit=review.querySelector('#ntSundayCommit'),errorBox=review.querySelector('#ntSundayReviewError');
+      if(commit.disabled)return;
+      const decided=choices(),manualApproved=preview.manual.filter(x=>decided[x.key]==='replace').map(x=>x.templateTaskId);
+      const replaceDates=preview.dated.filter(x=>decided[x.key]==='replace').map(x=>({date:x.date,id:x.id,assignedTo:x.assignedTo,sourceTime:x.sourceTime,fields:x.fields}));
+      setButtonLoading(commit,true,'Saving settings…');
+      status.className='';status.textContent='Saving the Sunday rotation configuration…';
+      try{
+        // Do not change the original edit state until this transaction succeeds.
+        const result=await saveSundayRotationConfig({...v,approveManualTaskIds:manualApproved,replaceDateExceptions:replaceDates},user);
+        dirty=false;review.hidden=true;
+        let refreshWarning='';
+        try{await load();await onSaved();}catch(error){refreshWarning=error.code||error.message||String(error);}
+        const warnings=[...result.syncErrors,...(refreshWarning?[`Screen refresh: ${refreshWarning}`]:[])];
+        status.className=warnings.length?'nt-rotation-error':'nt-rotation-success';
+        status.textContent=warnings.length?
+          `Sunday rotation configuration SAVED (${result.selectedTasks} selected tasks). ${result.updated} existing pending assignments refreshed, ${result.protectedCount} protected. Some refresh operations need attention: ${warnings.join(' | ')}. The selected tasks remain saved.`:
+          `✓ Sunday rotation SAVED: ${result.selectedTasks} selected tasks; ${result.updated} pending assignments updated; ${result.protectedCount} protected exceptions. Completed history unchanged.`;
+        showToast(warnings.length?'Sunday rotation saved; some pending assignments could not refresh.':'Sunday rotation saved successfully.',warnings.length?'warning':'success');
+      }catch(error){
+        const code=error.code?`${error.code}: `:'';
+        errorBox.textContent=`Rotation configuration NOT saved: ${code}${error.message||String(error)}`;
+        status.className='nt-rotation-error';status.textContent=errorBox.textContent;
+        showToast('Sunday rotation save failed — see detailed error below.','error');
+      }finally{if(commit.isConnected)setButtonLoading(commit,false);}
+    };
+    review.scrollIntoView({behavior:'smooth',block:'nearest'});
   };
   return {load};
 }

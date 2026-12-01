@@ -2817,3 +2817,40 @@ body.nt-manager-desktop .nt-rotation-task:hover{border-color:#3894c9;background:
 body.nt-manager-desktop .nt-sunday-rotation{background:#202d40;color:#e7f2ff;border-color:#344b65}
 body.nt-manager-desktop .nt-sunday-rotation .muted{color:#b1c6dc}
 body.nt-manager-desktop .nt-rotation-preview-row{color:#e8f2ff;border-color:#43546b}
+/* V4.5.16 — reusable, high-contrast exception and review panels */
+.nt-review-exceptions{background:#f8fbff!important;color:#203449!important;border:1px solid #8cadc7!important;border-radius:12px;padding:14px;margin:16px 0}
+.nt-review-exceptions-head{display:flex;justify-content:space-between;align-items:start;gap:12px;flex-wrap:wrap}
+.nt-review-exceptions h4{margin:0;color:#1a344a!important;font-size:17px}
+.nt-review-exceptions-head p,.nt-review-hint{color:#486077!important;font-size:13px;line-height:1.55;margin:6px 0 10px}
+.nt-exception-count{display:inline-block;border-radius:25px;background:#e0eef8;color:#184e78;font-size:12px;padding:4px 8px}
+.nt-exception-mass-actions{display:flex;gap:8px;flex-wrap:wrap}
+.nt-exception-cards{display:grid;gap:12px;margin-top:12px}
+.nt-exception-card{background:#fff!important;color:#24394c!important;border:1px solid #c9d7e4;border-left:4px solid #277aaf;border-radius:10px;padding:15px}
+.nt-exception-card-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.nt-exception-card-head strong{color:#193a54;font-size:14px}.nt-exception-card-head span{color:#476177;font-size:13px}
+.nt-exception-choices{border:0;margin:9px 0 0;padding:0;display:grid;gap:7px}
+.nt-exception-choices legend{font-size:13px;font-weight:750;color:#24394c;margin-bottom:8px}
+.nt-exception-choice{display:flex!important;align-items:flex-start!important;gap:11px!important;border:1px solid #cbd9e5;border-radius:8px;background:#fff;padding:10px 12px;cursor:pointer;color:#1c354c!important;font-size:13px!important}
+.nt-exception-choice:has(input:checked){border-color:#1b79ad;background:#eaf5fc}
+.nt-exception-choice input{width:18px!important;height:18px!important;flex:0 0 18px;margin:1px 0 0!important;min-height:0!important;accent-color:#176d9e}
+.nt-exception-choice span{display:block;flex:1}.nt-exception-choice b{display:block;color:#193a54!important;font-size:13px}.nt-exception-choice small{display:block;color:#536779!important;margin-top:3px;font-size:12px;line-height:1.45}
+.nt-review-diff{border:1px solid #d9e3ed;border-radius:8px;overflow:hidden;margin:10px 0}
+.nt-review-diff-row{display:grid;grid-template-columns:minmax(85px,1.2fr) minmax(70px,1fr) 24px minmax(70px,1fr);gap:8px;padding:9px 10px;align-items:center;background:#fff;color:#263c50!important;font-size:12px}
+.nt-review-diff-row:nth-child(even){background:#f3f8fc}.nt-review-diff-row strong{color:#36536d!important}.nt-review-old{color:#596b7c}.nt-review-new{font-weight:800;color:#075f90}.nt-review-arrow{text-align:center;color:#6b879a}
+.nt-review-safety{margin:11px 0 0;color:#38536a!important;font-size:12px}
+.nt-review-form-summary{background:#fff;color:#203449;border:1px solid #d4e3ed;border-radius:10px;padding:12px;margin:7px 0}
+.nt-review-form-summary b{color:#173955}.nt-review-form-summary small{display:block;color:#516a7e;margin:4px 0}
+.nt-review-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.nt-sunday-rotation #ntSundayStatus{display:block;max-width:100%;font-weight:650;line-height:1.55;overflow-wrap:anywhere;white-space:pre-line}
+.nt-sunday-rotation .nt-rotation-error{color:#ffd6c9!important;background:#653322;border:1px solid #cd8f75;border-radius:8px;padding:12px}
+.nt-sunday-rotation .nt-rotation-success{color:#d8ffe0!important;background:#194331;border:1px solid #74ac86;border-radius:8px;padding:12px}
+#ntPendingReviewBox>.nt-review-summary{color:#324b5f!important;font-size:13px;line-height:1.6}
+@media(max-width:650px){.nt-review-diff-row{grid-template-columns:1fr 1fr 20px 1fr;gap:5px;font-size:11px;padding:8px 5px}.nt-review-exceptions{padding:10px}.nt-exception-card{padding:10px}}
+
+.nt-review-plan{margin:13px 0;padding:15px;border:1px solid #8eafca;border-radius:11px;background:#f9fcff;color:#203449!important}.nt-review-plan h4{color:#183c57!important}.nt-review-plan p{color:#3c566d!important;font-size:13px;line-height:1.55}.nt-review-error{display:block;color:#9f2d21!important;background:#fff1ef;border:1px solid #e1ae9d;border-radius:8px;margin:12px 0;padding:11px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+
+/* Prevent unreadable legacy warning contrast in light review panels. */
+.nt-pending-panel .nt-editor-warning,#ntPendingReviewBox .nt-editor-warning{color:#654205!important;background:#fff5dd!important;border:1px solid #dab26b;padding:12px} .nt-pending-panel .nt-editor-warning label{color:#523c12!important;display:flex;align-items:center;gap:10px} .nt-bulk-review-list .nt-review-diff-row{color:#243a50!important}
+.nt-review-exceptions .nt-exception-mass-actions .btn{background:#203f58!important;color:#fff!important;border:1px solid #18344b!important;opacity:1!important;font-weight:750;padding:9px 12px}
+.nt-review-exceptions .nt-exception-mass-actions .btn:hover{background:#146d9e!important;color:#fff!important}
+.nt-review-plan .nt-editor-actions .btn.secondary,#ntPendingReviewBox .nt-editor-actions .btn.secondary{background:#e0eaf1!important;border:1px solid #6689a4!important;color:#153b56!important}
