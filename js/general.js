@@ -25,7 +25,10 @@ async function refreshPeopleNames(){
   try{peopleNames=new Map((await getUsers()).map(person=>[person.id,person.name||'Unassigned']));}
   catch(err){console.warn('Could not refresh staff display names',err);}
 }
-function currentAssigneeName(task){return task.assignedTo?(peopleNames.get(task.assignedTo)||task.assignedName||'Unassigned'):'Unassigned';}
+function currentAssigneeName(task,date=selectedDate){
+  if(date<todayISO()||task.status==='completed')return task.assignedName||(task.assignedTo?peopleNames.get(task.assignedTo):'')||'Unassigned';
+  return task.assignedTo?(peopleNames.get(task.assignedTo)||task.assignedName||'Unassigned'):'Unassigned';
+}
 
 let expandedSlots=new Set();
 let focusedSlotId='';
@@ -732,7 +735,7 @@ function weekRowsForSlot(slotId,plans){
     plans.map(p=>{
       const rows=p.rows.filter(t=>t.slotId===slotId&&t.taskName===name&&t.status!=='cancelled');
       if(!rows.length) return `<td class="${p.date===todayISO()?'is-today-col':''}"><span class="week-off">—</span></td>`;
-      const assignees=[...new Set(rows.map(r=>r.assignedName||'Unassigned'))];
+      const assignees=[...new Set(rows.map(r=>currentAssigneeName(r,p.date)))];
       return `<td class="${p.date===todayISO()?'is-today-col':''}"><span class="assignment-pill">${escapeHtml(assignees.join(', '))}</span></td>`;
     }).join('')
   }</tr>`).join('');

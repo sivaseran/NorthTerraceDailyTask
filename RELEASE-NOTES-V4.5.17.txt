@@ -1,0 +1,30 @@
+NORTH TERRACE DAILY TASK V4.5.17 — SUNDAY ROTATION CONFLICT CHECK HOTFIX
+1 December 2026
+
+Problem addressed
+V4.5.16 could reject a Sunday rotation save with "changed by another manager" even
+without a conflicting change to the 6 December rotation, because its guard
+JSON-stringified the entire set of effective-dated rotation versions.
+
+Changes
+- Compare effective-date version data semantically, regardless of map key order.
+- Protect against genuine edits to the SAME effective Sunday between Review and Save.
+- Preserve genuine concurrent changes to OTHER rotation dates by merging in a
+  Firestore transaction rather than rejecting unrelated updates.
+- Use the committed transaction snapshot when syncing future pending Sunday tasks.
+- Preserve the V4.5.16 exception review, manual-assignment safeguards, and history.
+- Bump service-worker cache revision.
+
+NOTES
+A real same-date conflict still rejects with a precise message; live Firebase
+rules/permissions and business data cannot be fully verified in simulated tests.
+No migrations or data resets required. Back up repo and controlled-test first.
+
+ADDITIONAL NAME-DISPLAY CORRECTION IN CONSOLIDATED RELEASE
+- The Weekly Editor now resolves current names by permanent user ID for active
+  unfinished Cleaning, Temperature, SFBB, Safety and Initial Cooking tasks.
+- Cleaning monthly projections and uncompleted Compliance report rows also
+  use current People & PINs names when the ID matches.
+- General View's weekly assignee display now follows its day-view name rules.
+- Completed/historical tasks retain their original recorded name.
+- No staff IDs or assignment records are changed, and no migrations run.

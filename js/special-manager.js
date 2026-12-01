@@ -123,6 +123,11 @@ export async function initSpecialManager(user){
     protectClickHandler($('#compEditorSave'));
   }
   $('#compAddTask').onclick=()=>openComplianceEditor();
+  function currentReportAssignee(row,date){
+    if(!row)return 'Recurring assignment';
+    if(row.status==='completed'||date<todayISO())return row.assignedName||'Recurring assignment';
+    return byId.get(row.assignedTo)||row.assignedName||'Recurring assignment';
+  }
   async function loadComplianceMonth(){const month=$('#compMonth').value;if(!month)return;const [from,to]=monthRange(month);
     try{
       const [tasks,records]=await Promise.all([getTasksInRange(from,to),getComplianceRecords(from,to)]),all=tasks.filter(t=>t.specialType==='compliance'),actual=new Map(all.map(x=>[x.date+'|'+(x.complianceRuleId||x.complianceType),x]));
@@ -131,10 +136,10 @@ export async function initSpecialManager(user){
         if(!t.days?.includes(day)||t.active===false||date<(t.effectiveFrom||'0000-01-01'))continue;
         const found=actual.get(date+'|'+t.id)||all.find(x=>x.date===date&&x.taskName===t.name);
         const result=records.find(r=>r.taskId===found?.id),issue=result?.result?.overall==='issue'||(result?.result?.checks||[]).some(c=>c.status==='issue')||(result?.result?.temperatures||[]).some(c=>c.outOfRange);
-        rows.push({date,name:found?.taskName||t.name,staff:found?.assignedName||'Recurring assignment',time:found?.sourceTime||t.time||'Shift-based',effort:found?.effortMinutes??t.effort,status:found?.status||((date<todayISO())?'missed':'scheduled'),result,issue});
+        rows.push({date,name:found?.taskName||t.name,staff:currentReportAssignee(found,date),time:found?.sourceTime||t.time||'Shift-based',effort:found?.effortMinutes??t.effort,status:found?.status||((date<todayISO())?'missed':'scheduled'),result,issue});
       }d.setDate(d.getDate()+1);}
       // Date Only special checks must appear, even if they have no recurrence.
-      for(const t of all.filter(x=>x.adHoc&&!rows.some(r=>r.result?.taskId===t.id&&r.date===t.date&&r.name===t.taskName)))rows.push({date:t.date,name:t.taskName,staff:t.assignedName,time:t.sourceTime,effort:t.effortMinutes,status:t.status,result:records.find(x=>x.taskId===t.id),issue:false});
+      for(const t of all.filter(x=>x.adHoc&&!rows.some(r=>r.result?.taskId===t.id&&r.date===t.date&&r.name===t.taskName)))rows.push({date:t.date,name:t.taskName,staff:currentReportAssignee(t,t.date),time:t.sourceTime,effort:t.effortMinutes,status:t.status,result:records.find(x=>x.taskId===t.id),issue:false});
       rows.sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));
       const stats=[['Expected',rows.length],['Completed',rows.filter(x=>x.status==='completed').length],['Missed',rows.filter(x=>x.status==='missed').length],['Issues',rows.filter(x=>x.issue).length]];
       const filter=$('#compStatus').value,visible=rows.filter(x=>!filter||(filter==='issue'?x.issue:x.status===filter));

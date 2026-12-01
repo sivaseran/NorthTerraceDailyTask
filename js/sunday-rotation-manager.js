@@ -133,7 +133,8 @@ export function initSundayRotationManager({user,getPeople,onSaved=async()=>{}}){
       status.className='';status.textContent='Saving the Sunday rotation configuration…';
       try{
         // Do not change the original edit state until this transaction succeeds.
-        const result=await saveSundayRotationConfig({...v,approveManualTaskIds:manualApproved,replaceDateExceptions:replaceDates},user);
+        const result=await saveSundayRotationConfig({...v,approveManualTaskIds:manualApproved,
+          replaceDateExceptions:replaceDates,expectedEffectiveVersion:preview.expectedEffectiveVersion},user);
         dirty=false;review.hidden=true;
         let refreshWarning='';
         try{await load();await onSaved();}catch(error){refreshWarning=error.code||error.message||String(error);}

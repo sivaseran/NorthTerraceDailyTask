@@ -85,6 +85,19 @@ export function isSundayEveningRotationTime(date,clock,config=null,templateTaskI
 // snapshots cannot be reconciled. Configuration + explicit recurring-assignment
 // approvals are saved first in one short transaction. Existing pending Sunday
 // rows are reconciled afterwards and failures are reported separately.
+// Firestore map fields may be materialised with different key insertion orders.
+// Compare semantic content, never raw JSON.stringify(object) output.
+function canonicalRotationValue(value){
+  if(Array.isArray(value))return value.map(canonicalRotationValue);
+  if(value&&typeof value==='object')return Object.fromEntries(
+    Object.keys(value).sort().map(key=>[key,canonicalRotationValue(value[key])])
+  );
+  return value;
+}
+function sameRotationVersion(a,b){
+  return JSON.stringify(canonicalRotationValue(a??null))===JSON.stringify(canonicalRotationValue(b??null));
+}
+
 export async function previewSundayRotationChange({effectiveFrom,staffIds,start,end,taskIds}){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)||dayKey(effectiveFrom)!=='Sun')throw new Error('Choose a Sunday effective date.');
   const [templates,users,oldConfig]=await Promise.all([getWeeklyTemplate(),getUsers(),getSundayRotationConfig()]);
@@ -113,7 +126,11 @@ export async function previewSundayRotationChange({effectiveFrom,staffIds,start,
         sourceTime:d.sourceTime||'',assignedTo:d.assignedTo||'',status:d.status});
     }
   }catch(error){readWarning=`Could not preview future one-date exceptions: ${error.code||error.message||error}. Existing exceptions will be protected.`;}
-  return {manual,dated,readWarning};
+  // Capture exactly the effective-date version that the Manager reviewed.
+  // Unrelated changes to other Sunday versions should not invalidate this save.
+  const expectedEffectiveVersion=(oldConfig.versions||defaultSundayRotationConfig().versions)
+    .find(v=>v.effectiveFrom===effectiveFrom)||null;
+  return {manual,dated,readWarning,expectedEffectiveVersion};
 }
 
 function rotationApprovedSundaySchedule(template,effectiveFrom){
@@ -134,7 +151,7 @@ function rotationApprovedSundaySchedule(template,effectiveFrom){
   return schedule;
 }
 
-export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end,taskIds,approveManualTaskIds=[],replaceDateExceptions=[]},actor){
+export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end,taskIds,approveManualTaskIds=[],replaceDateExceptions=[],expectedEffectiveVersion},actor){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)||effectiveFrom<todayISO()||dayKey(effectiveFrom)!=='Sun')throw new Error('Effective date must be a current or future Sunday.');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||start>=end)throw new Error('Enter a valid Sunday shift time range.');
   if(!Array.isArray(staffIds)||!staffIds.length||new Set(staffIds).size!==staffIds.length||!Array.isArray(taskIds)||new Set(taskIds).size!==taskIds.length)throw new Error('Choose a unique staff rotation and task selection.');
@@ -152,12 +169,21 @@ export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end
   const templateRefs=approved.map(id=>doc(db,'weeklyTemplates',id));
   // A short, bounded transaction stores the actual user selection without
   // depending on Firestore permissions for up to 13 future days of dailyTasks.
+  const reviewedVersion=expectedEffectiveVersion===undefined?
+    (oldConfig.versions||defaultSundayRotationConfig().versions).find(v=>v.effectiveFrom===effectiveFrom)||null:
+    expectedEffectiveVersion;
+  let committedVersions=null,previousCommittedVersions=null;
   await runTransaction(db,async tx=>{
     const [prior,...tplSnaps]=await Promise.all([tx.get(configRef),...templateRefs.map(ref=>tx.get(ref))]);
     const existing=prior.exists()?(prior.data().versions||[]):defaultSundayRotationConfig().versions;
-    if(JSON.stringify(existing)!==JSON.stringify(oldConfig.versions||defaultSundayRotationConfig().versions))
-      throw new Error('Sunday rotation was changed by another manager. Reload and review.');
+    const currentVersion=existing.find(v=>v.effectiveFrom===effectiveFrom)||null;
+    if(!sameRotationVersion(currentVersion,reviewedVersion))
+      throw new Error(`Sunday rotation for ${effectiveFrom} changed since this review. Reload and compare that Sunday's configuration before saving. Nothing was changed.`);
+    // Merge with the transaction's current history, preserving concurrent
+    // updates to other effective Sundays instead of rejecting them.
     const versions=[...existing.filter(v=>v.effectiveFrom!==effectiveFrom),incoming].sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
+    committedVersions=versions;
+    previousCommittedVersions=existing;
     tplSnaps.forEach((snap,i)=>{if(!snap.exists())throw new Error('A selected task was removed. Reload and review.');});
     tx.set(configRef,{versions,updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''});
     tplSnaps.forEach((snap,i)=>tx.update(templateRefs[i],{schedule:rotationApprovedSundaySchedule({id:snap.id,...snap.data()},effectiveFrom),updatedAt:serverTimestamp(),updatedByUserId:actor?.id||''}));
@@ -167,7 +193,8 @@ export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end
   // The configuration is now durably committed. Future task syncing is a
   // separate, retryable step. A failure MUST NOT claim the config was unsaved.
   let updated=0,protectedCount=0,skipped=0;const syncErrors=[];
-  const savedConfig={versions:[...(oldConfig.versions||defaultSundayRotationConfig().versions).filter(v=>v.effectiveFrom!==effectiveFrom),incoming]};
+  const savedConfig={versions:committedVersions};
+  const beforeConfig={versions:previousCommittedVersions};
   const dates=Array.from({length:13},(_,i)=>addDaysISO(effectiveFrom,i*7));
   let coverRules=[];try{coverRules=await getShiftCoverRules();}catch(e){
     syncErrors.push(`Shift cover lookup failed. No existing tasks were refreshed: ${e.code||e.message||e}`);
@@ -187,7 +214,7 @@ export async function saveSundayRotationConfig({effectiveFrom,staffIds,start,end
         if(!template||row.status!=='pending')continue;
         const rule=ruleForDate(template,date);
         if(!rule||rule.active===false)continue;
-        const before=isSundayEveningRotationTime(date,rule.sourceTime||'',oldConfig,template.id)&&!rule.rotationAssignmentOverride;
+        const before=isSundayEveningRotationTime(date,rule.sourceTime||'',beforeConfig,template.id)&&!rule.rotationAssignmentOverride;
         const after=isSundayEveningRotationTime(date,rule.sourceTime||'',savedConfig,template.id)&&(!rule.rotationAssignmentOverride||approved.includes(template.id));
         if(!before&&!after)continue;
         const requestedReplace=after&&allowedDates.includes(`${date}|${d.id}`);

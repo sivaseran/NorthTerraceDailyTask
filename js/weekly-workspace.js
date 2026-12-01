@@ -44,6 +44,14 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   const people=()=>getPeople().filter(p=>p.active!==false&&(p.role==='staff'||p.role==='assignee'));
   const staffOptions=value=>optionHTML([{value:'',label:'Unassigned'},...people().map(p=>({value:p.id,label:p.name||p.id}))],value);
   const staffName=id=>getPeople().find(x=>x.id===id)?.name||'Unassigned';
+  // Resolve current names by stable user ID for future/unfinished work only.
+  // Never infer that two differently named user IDs refer to the same person.
+  // Completed and historical dates keep their recorded assignment label.
+  function displayStaffName(id,savedName='',date='',status=''){
+    const person=id?getPeople().find(p=>p.id===id):null;
+    if(status==='completed'||(date&&date<todayISO()))return savedName||person?.name||'Unassigned';
+    return person?.name||savedName||'Unassigned';
+  }
   // A projected week can have no dailyTasks snapshots yet. Project the real
   // recurring assignee from its saved weekday rule, not from today's rota.
   function projectedOperationsAssignee(rule,date,templateId){
@@ -169,7 +177,7 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   function renderSpecialRows(){
     if(cleaningConfig){
       const all=[];for(let i=0;i<7;i++)all.push(...projectCleaningSchedule(cleaningConfig,dateOf(WEEK_DAYS[i]),dateOf(WEEK_DAYS[i]),getPeople(),weekRows[i]||[]));
-      $('#ntWeekRows').insertAdjacentHTML('beforeend',`<tr><th><b>Cleaning Rotation</b><small>Staff & rotation managed in Cleaning Rotation</small></th>${WEEK_DAYS.map(d=>{const cells=all.filter(x=>x.date===dateOf(d));return `<td>${cells.length?cells.map(x=>`<button class="nt-week-cell" type="button" data-special="cleaning" data-date="${x.date}" data-rule="${clean(x.ruleId)}" ${x.date<todayISO()?'disabled':''}><b>${clean(x.assignedName)}</b><small>${clean(slotLabelForDate(x.slotId,x.date))}</small><small>${clean(x.sourceTime)}</small></button>`).join(''):'<span class="nt-readonly">—</span>'}</td>`}).join('')}</tr>`);
+      $('#ntWeekRows').insertAdjacentHTML('beforeend',`<tr><th><b>Cleaning Rotation</b><small>Staff & rotation managed in Cleaning Rotation</small></th>${WEEK_DAYS.map(d=>{const cells=all.filter(x=>x.date===dateOf(d));return `<td>${cells.length?cells.map(x=>`<button class="nt-week-cell" type="button" data-special="cleaning" data-date="${x.date}" data-rule="${clean(x.ruleId)}" ${x.date<todayISO()?'disabled':''}><b>${clean(displayStaffName(x.assignedTo,x.assignedName,x.date,x.status))}</b><small>${clean(slotLabelForDate(x.slotId,x.date))}</small><small>${clean(x.sourceTime)}</small></button>`).join(''):'<span class="nt-readonly">—</span>'}</td>`}).join('')}</tr>`);
     }
     if(complianceConfig?.enabled!==false){
       const custom=(complianceConfig.customTasks||[]).filter(x=>x.active!==false).map(x=>({key:'custom_'+x.id,name:x.name,days:x.days||[],time:x.time||'09:00'}));
@@ -180,7 +188,7 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
           const owner=ownerForCompliance(type.key,day),candidate=complianceConfig.scheduleOverrides?.[type.key]?.[day]||{};
           const override=String(candidate.effectiveFrom||'0000-01-01')<=date?candidate:{};
           const id=override.staffId??owner?.staffId??'';
-          const person=record?.assignedName||storedStaffName(id,owner?.staffName||'');
+          const person=record?displayStaffName(record.assignedTo||id,record.assignedName||owner?.staffName||'',date,record.status):storedStaffName(id,owner?.staffName||'');
           const time=record?.sourceTime||override.time||owner?.initialTime||type.time||'';
           const slot=record?.slotId||override.slotId||(time?slotForClock(time,date):'');
           return `<td><button class="nt-week-cell" type="button" data-special="compliance" data-date="${date}" data-rule="${clean(type.key)}" ${date<todayISO()?'disabled':''}><b>${clean(person)}</b><small>${clean(slot?slotLabelForDate(slot,date):'Time not assigned')}</small><small>${clean(time||'—')}</small></button></td>`;}).join('')}</tr>`);
@@ -190,7 +198,7 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
       $('#ntWeekRows').insertAdjacentHTML('beforeend',`<tr><th><b>Initial Cooking</b><small>Hot Food · Weekday ${clean(hotFoodConfig.initialCookingTime||'06:00')}</small></th>${WEEK_DAYS.map((d,i)=>{const date=dateOf(d),dow=i+1,record=(weekRows[i]||[]).find(x=>x.hotFoodType==='cooking_initial');
         const owner=storedOwners.get(`hotFoodCookingAssignee_${d}`),explicit=hotFoodConfig.initialCookingStaffByDay?.[d]||'';
         const staffId=explicit||owner?.staffId||'';
-        const name=record?.assignedName||storedStaffName(staffId,owner?.staffName||'');
+        const name=record?displayStaffName(record.assignedTo||staffId,record.assignedName||owner?.staffName||'',date,record.status):storedStaffName(staffId,owner?.staffName||'');
         const time=record?.sourceTime||hotFoodConfig.initialCookingTime||'06:00';
         return `<td>${dow<=5?`<button class="nt-week-cell" data-special="hotfood" data-date="${date}" ${date<todayISO()?'disabled':''}><b>${clean(name)}</b><small>${clean(slotLabelForDate(record?.slotId||slotForClock(time,date),date))}</small><small>${clean(time)}</small></button>`:'<div class="nt-week-cell empty">Manual start</div>'}</td>`}).join('')}</tr>`);
       $('#ntWeekRows').insertAdjacentHTML('beforeend',`<tr><th><b>Hot Food Hourly Display Checks</b><small>Automatically generated per batch · not fixed tasks</small></th>${WEEK_DAYS.map((day,i)=>{const d=dateOf(day),checks=(weekRows[i]||[]).filter(t=>t.hotFood&&t.hotFoodType==='temperature_check');return `<td><button type="button" class="nt-week-cell ${checks.length?'':'empty'}" data-hotgroup-date="${d}"><b>${checks.length?checks.length+' checks':'Automatic'}</b><small>${checks.length?checks.map(t=>t.sourceTime||'').filter(Boolean).sort().join(', '):'Display start + hourly'}</small><small>View details</small></button></td>`;}).join('')}</tr>`);

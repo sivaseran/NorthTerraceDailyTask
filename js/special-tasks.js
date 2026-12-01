@@ -57,7 +57,11 @@ export function projectCleaningSchedule(cfg,from,to,users=[],actual=[]){
     if(ds>=String(cfg.effectiveFrom||CLEANING_EFFECTIVE))for(const r of cfg.items||[]){if(r.active===false||!r.days?.includes(day)||!r.areas?.length)continue;
       const idx=r.mode==='rotate'?(Number(r.nextIndex||0)+occurrences(r,ds,String(cfg.effectiveFrom||CLEANING_EFFECTIVE)))%r.areas.length:0;
       const row=live.get(ds+'|'+r.id);const area=r.areas[idx];
-      out.push({date:ds,ruleId:r.id,id:row?.id||'',area:row?.taskName||'Clean '+area,assignedTo:row?.assignedTo||r.staffId,assignedName:row?.assignedName||known.get(r.staffId)||'Unassigned',sourceTime:row?.sourceTime||r.time||'14:01',slotId:row?.slotId||slotForClock(r.time||'14:01',ds),effortMinutes:Number(row?.effortMinutes??r.effortMinutes??60),status:row?.status||'scheduled',rotationIndex:row?.rotationIndex??idx,dayOnlyOverride:!!row?.dayOnlyOverride});
+      const assignedTo=row?.assignedTo||r.staffId;
+      const historical=ds<todayISO()||row?.status==='completed';
+      const savedName=row?.assignedName||known.get(assignedTo)||'Unassigned';
+      const visibleName=historical?savedName:(known.get(assignedTo)||savedName);
+      out.push({date:ds,ruleId:r.id,id:row?.id||'',area:row?.taskName||'Clean '+area,assignedTo,assignedName:visibleName,sourceTime:row?.sourceTime||r.time||'14:01',slotId:row?.slotId||slotForClock(r.time||'14:01',ds),effortMinutes:Number(row?.effortMinutes??r.effortMinutes??60),status:row?.status||'scheduled',rotationIndex:row?.rotationIndex??idx,dayOnlyOverride:!!row?.dayOnlyOverride});
     }date.setDate(date.getDate()+1);
   }return out;
 }
