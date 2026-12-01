@@ -5,7 +5,7 @@ import {
   getWeeklyTemplate,getSetupTasksForDate,getStaffAvailability,getTasksForDate,ensureTasksForDate,
   getSavedWeekdayAssignmentSnapshots,sundayEveningRotatorForDate,isSundayEveningRotationTime,
   ruleForDate,getTaskLifecycleRules,isLifecycleInactive,saveDayTaskEdit,
-  saveBulkDayEdits,saveBulkRecurringEdits,previewRecurringExceptions,
+  saveBulkDayEdits,saveBulkRecurringEdits,previewRecurringExceptions,saveMixedScheduleEdits,getSundayRotationConfig,
   saveLifecycleAction,cancelTaskToday,createWeeklyMultiDayTask
 } from './store.js';
 import {getHotFoodConfig} from './hot-food-store.js';
@@ -35,7 +35,9 @@ function reviewRead(promise,label){
 
 
 export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}){
-  let view='day',anchor=weekStartISO(todayISO()),templates=[],weekRows=[],lifecycle=new Map(),selected=new Set(),bulk=false,cleaningConfig=null,complianceConfig=null,hotFoodConfig=null,storedOwners=new Map(),ownerLookupFailed=false;
+  let view='day',anchor=weekStartISO(todayISO()),templates=[],weekRows=[],lifecycle=new Map(),selected=new Set(),bulk=false,cleaningConfig=null,complianceConfig=null,hotFoodConfig=null,sundayConfig=null,storedOwners=new Map(),ownerLookupFailed=false;
+  const pending=new Map();
+  let weekFilter='',loadSequence=0;
   const dayPane=$('#ntDayWorkspace'),weekPane=$('#ntWeeklyWorkspace');
   const week=()=>weekStartISO(anchor),dateOf=d=>addDaysISO(week(),WEEK_DAYS.indexOf(d));
   const people=()=>getPeople().filter(p=>p.active!==false&&(p.role==='staff'||p.role==='assignee'));
@@ -43,10 +45,10 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   const staffName=id=>getPeople().find(x=>x.id===id)?.name||'Unassigned';
   // A projected week can have no dailyTasks snapshots yet. Project the real
   // recurring assignee from its saved weekday rule, not from today's rota.
-  function projectedOperationsAssignee(rule,date){
+  function projectedOperationsAssignee(rule,date,templateId){
     if(!rule)return 'Not assigned yet';
-    if(isSundayEveningRotationTime(date,rule.sourceTime||'')&&!rule.rotationAssignmentOverride){
-      const id=sundayEveningRotatorForDate(date);
+    if(isSundayEveningRotationTime(date,rule.sourceTime||'',sundayConfig,templateId)&&!rule.rotationAssignmentOverride){
+      const id=sundayEveningRotatorForDate(date,sundayConfig);
       return id?staffName(id):'Not assigned yet';
     }
     if(rule.assigneeId)return staffName(rule.assigneeId);
@@ -82,6 +84,8 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   $('#ntWeekToday').onclick=()=>{anchor=weekStartISO(todayISO());loadWeek();};
   $('#ntWeekReload').onclick=loadWeek;
   $('#ntWeekDate').onchange=e=>{if(e.target.value){anchor=weekStartISO(e.target.value);loadWeek();}};
+  $('#ntWeekFilter').oninput=e=>{weekFilter=e.target.value.toLowerCase().trim();renderWeek();};
+  window.addEventListener('beforeunload',event=>{if(pending.size){event.preventDefault();event.returnValue='';}});
   $('#ntWeekCreate').onclick=()=>{if(!document.querySelector('.nt-edit-overlay'))openWeeklyCreator();};
   $('#ntBulkToggle').onclick=()=>{bulk=!bulk;selected.clear();$('#ntBulkControl').hidden=!bulk;$('#ntBulkToggle').textContent=bulk?'Exit Bulk Edit':'▢ Bulk Edit';$('#ntBulkReviewPanel').hidden=true;renderWeek();};
   $('#ntBulkField').onchange=drawBulkValue;
@@ -89,13 +93,16 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   $('#ntBulkScope').onchange=()=>$('#ntBulkEffective').closest('label').hidden=$('#ntBulkScope').value==='once';
   $('#ntBulkEffective').value=todayISO();drawBulkValue();$('#ntBulkReview').onclick=()=>runActionOnce($('#ntBulkReview'),reviewBulk);
   async function loadWeek(){
+    const currentLoad=++loadSequence;
     $('#ntWeekRows').innerHTML='<tr><td colspan="8">Loading weekly schedule…</td></tr>';
     selected.clear();$('#ntBulkReviewPanel').hidden=true;
     try{
-      const [all,rows,cfg,rules,cleanCfg,compCfg]=await Promise.all([
-        getWeeklyTemplate(),Promise.all(WEEK_DAYS.map(d=>getSetupTasksForDate(dateOf(d)))),getHotFoodConfig(),getTaskLifecycleRules(),getCleaningConfig(),getComplianceConfig()
+      const wrapper=$('#ntWeeklyWorkspace .nt-matrix-wrap'),scrollX=wrapper?.scrollLeft||0,scrollY=wrapper?.scrollTop||0;
+      const [all,rows,cfg,rules,cleanCfg,compCfg,sunCfg]=await Promise.all([
+        getWeeklyTemplate(),Promise.all(WEEK_DAYS.map(d=>getSetupTasksForDate(dateOf(d)))),getHotFoodConfig(),getTaskLifecycleRules(),getCleaningConfig(),getComplianceConfig(),getSundayRotationConfig()
       ]);
-      cleaningConfig=cleanCfg;complianceConfig=compCfg;hotFoodConfig=cfg;
+      if(currentLoad!==loadSequence)return;
+      cleaningConfig=cleanCfg;complianceConfig=compCfg;hotFoodConfig=cfg;sundayConfig=sunCfg;
       templates=all.filter(t=>!(cfg.enabled&&/^Check hot food temperature\s+\d{1,2}:\d{2}$/i.test(t.taskName||'')));
       // Read existing stable ownership (not staff availability) for modules
       // whose occurrences have not been generated yet. This lookup is read-only.
@@ -111,8 +118,18 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
         // Existing daily records, config overrides and normal templates remain visible.
         storedOwners=new Map();ownerLookupFailed=true;console.warn('Saved weekday owners unavailable',err);
       }
-      weekRows=rows;lifecycle=rules;$('#ntWeekDate').value=week();renderWeek();
+      if(currentLoad!==loadSequence)return;
+      weekRows=rows;lifecycle=rules;$('#ntWeekDate').value=week();renderWeek();if(wrapper){wrapper.scrollLeft=scrollX;wrapper.scrollTop=scrollY;}
     }catch(error){$('#ntWeekRows').innerHTML=`<tr><td colspan="8">${clean(error.message||'Schedule could not load.')}</td></tr>`;}
+  }
+  function lifecycleLabel(events,date){
+    let current='';
+    for(const e of [...(events||[])].filter(x=>x.date<=date&&(x.type!=='pause'||!x.until||date<=x.until)).sort((a,b)=>a.date.localeCompare(b.date)||String(a.key||'').localeCompare(String(b.key||'')))){
+      if(e.type==='pause')current='Paused';
+      else if(e.type==='end')current='Ended';
+      else if(['resume','restart'].includes(e.type))current='';
+    }
+    return current;
   }
   function renderWeek(){
     $('#ntWeekHead').innerHTML=`<tr><th>Task · Category</th>${WEEK_DAYS.map(d=>`<th>${d}<br><small>${dateOf(d).slice(5)}</small></th>`).join('')}</tr>`;
@@ -123,16 +140,26 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
         return {day,date,rule,active,row};
       });
       return {t,entries,sort:entries.filter(e=>e.active).map(e=>e.rule.sourceTime||'99:99').sort()[0]||'99:99'};
-    }).sort((a,b)=>a.sort.localeCompare(b.sort)||a.t.taskName.localeCompare(b.t.taskName));
+    }).filter(x=>!weekFilter||(x.t.taskName+' '+(x.t.reportCategory||'')).toLowerCase().includes(weekFilter)).sort((a,b)=>a.sort.localeCompare(b.sort)||a.t.taskName.localeCompare(b.t.taskName));
     $('#ntWeekRows').innerHTML=sorted.map(({t,entries})=>`<tr>
-      <th><b>${clean(t.taskName)}</b><small>${clean(t.reportCategory||reportCategoryForTask(t))}</small><div class="nt-weekday-dots">${entries.map(e=>`<span class="${e.active?'on':''}">${e.day}</span>`).join('')}</div></th>
+      <th><b>${clean(entries.find(e=>e.rule?.taskName)?.rule?.taskName||t.taskName)}</b><small>${clean(t.reportCategory||reportCategoryForTask(t))}</small><div class="nt-weekday-dots">${entries.map(e=>`<span class="${e.active?'on':''}">${e.day}</span>`).join('')}</div></th>
       ${entries.map(e=>{
         const key=t.id+'|'+e.day,selectedClass=selected.has(key)?'selected':'',time=e.row?.sourceTime??e.rule?.sourceTime??'';
-        const display=e.active?`<b>${clean(e.row?.assignedName||projectedOperationsAssignee(e.rule,e.date))}</b><small>${clean(slotLabelForDate(e.row?.slotId||e.rule.slotId||slotForClock(time,e.date),e.date))}</small><small>${clean(time)}</small>`:'<b>＋</b><small>Not scheduled</small>';
-        return `<td><button type="button" class="nt-week-cell ${e.active?'':'empty'} ${selectedClass}" data-template="${clean(t.id)}" data-day="${e.day}" ${e.date<todayISO()?'disabled title="Past dates are read only"':''}>${display}</button></td>`;
+        const queued=[...pending.values()].filter(p=>p.templateTaskId===t.id&&(p.day===e.day||p.scope==='rename'&&p.effectiveFrom<=e.date||p.scope==='lifecycle'&&p.date<=e.date));
+        const futureQueued=queued.filter(p=>p.scope==='future'&&p.day===e.day&&p.effectiveFrom<=e.date).at(-1);
+        const proposed=futureQueued?.changes||{},queuedStaff=proposed.assignedTo!==undefined?staffName(proposed.assignedTo):null,queuedTime=proposed.sourceTime||time;
+        const assigned=e.row?.assignedTo?getPeople().find(p=>p.id===e.row.assignedTo):null;
+        const shownName=e.row?.status==='completed'
+          ?(e.row.assignedName||assigned?.name||'Unassigned')
+          :(queuedStaff||assigned?.name||e.row?.assignedName||projectedOperationsAssignee(e.rule,e.date,t.id));
+        const inactive=isLifecycleInactive(lifecycle.get(t.id)||[],e.date);
+        const status=inactive?(lifecycleLabel(lifecycle.get(t.id),e.date)||'Inactive'):e.rule?.active===false?'Weekday removed':'Not scheduled';
+        const display=e.active?`<b>${clean(shownName)}</b><small>${clean(slotLabelForDate(proposed.slotId||e.row?.slotId||e.rule.slotId||slotForClock(queuedTime,e.date),e.date))}</small><small>${clean(queuedTime)}</small>`:`<b>${clean(status)}</b><small>${e.rule?'Use More Actions to restart':'Click to schedule'}</small>`;
+        return `<td><button type="button" class="nt-week-cell ${e.active?'':'empty'} ${selectedClass} ${queued.length?'nt-queued-cell':''}" data-template="${clean(t.id)}" data-day="${e.day}" ${e.date<todayISO()?'disabled title="Past dates are read only"':''}>${display}${queued.length?'<small class="nt-queued-label">● Unsaved</small>':''}</button></td>`;
       }).join('')}</tr>`).join('')||'<tr><td colspan="8">No recurring tasks configured.</td></tr>';
     renderSpecialRows();
     $('#ntBulkCount').textContent=selected.size+' selected';
+    renderPending();
   }
   // Dedicated module tasks are presented as a holistic weekly overview.
   // Cleaning has one row across the week even if multiple area rules apply.
@@ -199,7 +226,7 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   $('#ntWeekRows').addEventListener('click',async event=>{
     const btn=event.target.closest('button[data-template]');if(!btn)return;
     const id=btn.dataset.template,day=btn.dataset.day,date=dateOf(day),tpl=templates.find(t=>t.id===id);if(!tpl)return;
-    if(bulk){const key=id+'|'+day;if(selected.has(key))selected.delete(key);else selected.add(key);$('#ntBulkReviewPanel').hidden=true;renderWeek();return;}
+    if(bulk){const planned=ruleForDate(tpl,date);if(!planned||planned.active===false||isLifecycleInactive(lifecycle.get(id)||[],date))return showToast('Select scheduled cells only. Open an unscheduled cell individually to add or restart it.','warning');const key=id+'|'+day;if(selected.has(key))selected.delete(key);else selected.add(key);$('#ntBulkReviewPanel').hidden=true;renderWeek();return;}
     await runActionOnce(btn,()=>openEditor(tpl,date,day,(weekRows[WEEK_DAYS.indexOf(day)]||[]).find(x=>x.templateTaskId===id&&x.status!=='cancelled')));
   });
   // Click the existing Day Editor row to open the shared compact modal.
@@ -278,6 +305,7 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
     field(outer,'sourceTime').onchange=e=>{const computed=slotForClock(e.target.value,date);if(computed)field(outer,'slotId').value=computed;};
     outer.querySelector('#ntMoreActions').onclick=()=>openActions(tpl,date,day,outer,row);
     const saveEditButton=outer.querySelector('#ntSaveEdit');
+    if(view==='week'&&tpl&&!special)saveEditButton.textContent='Add to Pending Changes';
     // Existing one-off records beyond the new limit remain stored but cannot
     // receive a new one-day override; they have no recurring save alternative.
     if(!isDateOnlyAllowed(date)&&!tpl&&special!=='compliance'){
@@ -303,6 +331,27 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
       if(scope.value==='future'&&Object.hasOwn(c,'assignedTo'))c.rotationAssignmentOverride=true;
       if(!Object.keys(c).length&&!(scope.value==='future'&&tpl&&(!rule||rule.active===false))){error(outer,'No changes detected. Choose a different value before saving.');saveBusy=false;delete outer.dataset.saving;setButtonLoading(saveEditButton,false);return;}
       if((!locked&&!entered.taskName)||!HHMM.test(entered.sourceTime)||entered.effortMinutes!==null&&(!Number.isInteger(entered.effortMinutes)||entered.effortMinutes<=0)){error(outer,'Check task name, time and effort minutes.');saveBusy=false;delete outer.dataset.saving;setButtonLoading(saveEditButton,false);return;}
+      // Weekly Editor stages ordinary task edits. No Firebase read/write or
+      // full schedule reload happens until Review & Save All is confirmed.
+      if(view==='week'&&tpl&&!special){
+        if(isLifecycleInactive(lifecycle.get(tpl.id)||[],date)){
+          error(outer,'This task is Paused or Ended. Open More Actions → Restart / Resume before editing.');
+          saveBusy=false;delete outer.dataset.saving;setButtonLoading(saveEditButton,false);return;
+        }
+        const selectedScope=scope.value,eff=selectedScope==='future'?outer.querySelector('#ntEditEffective').value:date;
+        if(selectedScope==='future'&&(!/^\d{4}-\d{2}-\d{2}$/.test(eff)||eff<todayISO())){
+          error(outer,'Choose a current or future effective date.');saveBusy=false;delete outer.dataset.saving;setButtonLoading(saveEditButton,false);return;
+        }
+        if(selectedScope==='once'&&!isDateOnlyAllowed(date)){
+          error(outer,'Date Only edits are limited to '+dateOnlyMaxISO());saveBusy=false;delete outer.dataset.saving;setButtonLoading(saveEditButton,false);return;
+        }
+        if(selectedScope==='future'&&(!rule||rule.active===false)){
+          if(entered.effortMinutes===null){error(outer,'Enter a positive effort for this newly scheduled weekday.');saveBusy=false;delete outer.dataset.saving;setButtonLoading(saveEditButton,false);return;}
+          c.active=true;
+        }
+        addPending({scope:selectedScope==='future'?'future':'once',templateTaskId:tpl.id,day,date,effectiveFrom:eff,changes:c,taskName:name});
+        outer.remove();showToast('Change added to Pending Changes. Nothing saved yet.','info');return;
+      }
       try{
         if(scope.value==='future'&&special==='compliance'){
           const effective=outer.querySelector('#ntEditEffective').value;
@@ -359,13 +408,13 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
     const name=tpl?.taskName||row?.taskName||'Task';
     const outer=dialog('More Actions',`${name} · ${day} ${date}`,`
       <section class="nt-editor-section"><h3>Task schedule actions</h3>
-      <label>Action<select id="ntLifeKind"><option value="cancel">Cancel once (one date)</option>${tpl?'<option value="pause">Pause for a period</option><option value="resume">Resume</option><option value="end">End future recurrence</option><option value="restart">Restart</option>':''}</select></label>
+      <label>Action<select id="ntLifeKind"><option value="cancel">Skip This Date Only</option>${tpl?'<option value="removeweekday">Remove This Weekday Going Forward</option><option value="end">End Task on All Weekdays</option><option value="rename">Rename Task Globally</option><option value="pause">Pause for a period</option><option value="resume">Resume</option><option value="restart">Restart</option>':''}</select></label>
       <label>Start / occurrence date<input type="date" id="ntLifeDate" value="${date}" min="${todayISO()}"></label>
-      <label id="ntLifeUntilLabel" hidden>Pause until (inclusive)<input type="date" id="ntLifeUntil" value="${addDaysISO(date,7)}" min="${date}"></label>
+      <label id="ntLifeUntilLabel" hidden>Pause until (inclusive)<input type="date" id="ntLifeUntil" value="${addDaysISO(date,7)}" min="${date}"></label><label id="ntLifeRenameLabel" hidden>New name for all scheduled weekdays<input id="ntLifeNewName" value="${clean(name)}"></label>
       <label>Reason (optional)<textarea rows="2" id="ntLifeReason" placeholder="Optional note"></textarea></label>
       <p class="nt-editor-note">Past completions and audit history are never deleted.</p></section>
       <div class="nt-editor-actions"><button type="button" class="btn secondary" data-close>Back</button><button type="button" id="ntLifeConfirm" class="btn">Confirm Action</button></div>`);
-    const kind=outer.querySelector('#ntLifeKind');kind.onchange=()=>outer.querySelector('#ntLifeUntilLabel').hidden=kind.value!=='pause';
+    const kind=outer.querySelector('#ntLifeKind');kind.onchange=()=>{outer.querySelector('#ntLifeUntilLabel').hidden=kind.value!=='pause';outer.querySelector('#ntLifeRenameLabel').hidden=kind.value!=='rename';};
     const lifecycleButton=outer.querySelector('#ntLifeConfirm');
     lifecycleButton.onclick=()=>runActionOnce(lifecycleButton,async()=>{
       outer.dataset.saving='true';
@@ -374,6 +423,17 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
       const type=kind.value,chosen=outer.querySelector('#ntLifeDate').value,until=outer.querySelector('#ntLifeUntil').value,reason=outer.querySelector('#ntLifeReason').value;
       if(chosen<todayISO()||type==='pause'&&until<chosen)return error(outer,'Choose valid current or future dates.');
       if(type==='cancel'&&!isDateOnlyAllowed(chosen))return error(outer,'One-day cancellation is limited to '+dateOnlyMaxISO()+' (90 days ahead).');
+      if(type==='rename'&&!outer.querySelector('#ntLifeNewName').value.trim())return error(outer,'Enter a new task name.');
+      if(type==='rename'&&outer.querySelector('#ntLifeNewName').value.trim()===name.trim())return error(outer,'The name has not changed.');
+      // Stage ALL standard weekly task actions without a Firebase write.
+      // Day Editor retains its original immediate confirmation workflow.
+      if(view==='week'&&tpl){
+        const entry=type==='cancel'?{scope:'skip',templateTaskId:tpl.id,day:dayKey(chosen),date:chosen,reason,taskName:name}:
+          type==='removeweekday'?{scope:'future',templateTaskId:tpl.id,day,effectiveFrom:nextWeekday(chosen,day),date,changes:{active:false},taskName:name}:
+          type==='rename'?{scope:'rename',templateTaskId:tpl.id,effectiveFrom:chosen,newName:outer.querySelector('#ntLifeNewName').value.trim(),taskName:name}:
+          {scope:'lifecycle',templateTaskId:tpl.id,type,date:chosen,until,reason,taskName:name};
+        addPending(entry);outer.remove();parent?.remove();showToast('Task action staged. Review & Save All to apply.','info');return;
+      }
       try{
         const ok=await confirmAction({title:'Confirm schedule action?',message:`${type==='cancel'?'Cancel':type} ${name} ${type==='cancel'?'on':'from'} ${chosen}${type==='pause'?' to '+until:''}?`,details:'Completed history remains unchanged; reason optional.',confirmText:'Confirm Action'});
         if(!ok)return;
@@ -382,7 +442,9 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
           const record=(await getTasksForDate(chosen,{ensure:false})).find(x=>tpl?x.templateTaskId===tpl.id:x.id===row?.id);
           if(!record)throw new Error('No scheduled occurrence found on that date.');
           await cancelTaskToday(record.id,user,reason);
-        }else await saveLifecycleAction({templateTaskId:tpl.id,type,date:chosen,until,reason},user);
+        }else if(type==='removeweekday')await saveMixedScheduleEdits([{scope:'future',templateTaskId:tpl.id,day,effectiveFrom:chosen,changes:{active:false},taskName:name}],user);
+        else if(type==='rename')await saveMixedScheduleEdits([{scope:'rename',templateTaskId:tpl.id,effectiveFrom:chosen,newName:outer.querySelector('#ntLifeNewName').value.trim(),taskName:name}],user);
+        else await saveLifecycleAction({templateTaskId:tpl.id,type,date:chosen,until,reason},user);
         outer.remove();parent?.remove();showToast('Task action saved.','success');await refreshDay();if(view==='week')await loadWeek();
       }catch(e){error(outer,e.message||'Action could not be saved.');}
       }finally{delete outer.dataset.saving;if(outer.isConnected)setButtonLoading(lifecycleButton,false);}
@@ -420,6 +482,76 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
         finally{delete outer.dataset.saving;if(outer.isConnected)setButtonLoading(b,false);}
       });
     });
+  }
+  function pendingKey(e){
+    if(['once','skip'].includes(e.scope))return `date|${e.templateTaskId}|${e.date}`;
+    if(e.scope==='future')return `future|${e.templateTaskId}|${e.day}`;
+    if(e.scope==='rename')return `rename|${e.templateTaskId}`;
+    return `lifecycle|${e.templateTaskId}|${e.type}|${e.date}`;
+  }
+  function addPending(entry){
+    const key=pendingKey(entry),previous=pending.get(key);
+    // Editing the same task/day a second time must not silently discard an
+    // earlier staged field. The manager can Undo the combined pending item.
+    if(previous&&previous.scope===entry.scope&&['future','once'].includes(entry.scope)&&
+      (entry.scope!=='future'||previous.effectiveFrom===entry.effectiveFrom)){
+      entry={...previous,...entry,changes:{...previous.changes,...entry.changes}};
+    }
+    pending.set(key,entry);renderWeek();
+  }
+  function renderPending(){
+    const count=pending.size;
+    $('#ntPendingCount').textContent=`(${count})`;
+    $('#ntPendingReview').disabled=!count;
+    $('#ntPendingDiscard').disabled=!count;
+    $('#ntPendingList').innerHTML=count?[...pending.entries()].map(([key,e])=>{
+      const label=e.scope==='rename'?`Rename globally from ${e.effectiveFrom} → ${e.newName}`:
+        e.scope==='lifecycle'?`${e.type.toUpperCase()} from ${e.date}`:
+        e.scope==='skip'?`Skip on ${e.date}`:
+        e.scope==='future'?`Every ${e.day} from ${e.effectiveFrom}`:`${e.day} ${e.date} only`;
+      const detail=e.changes?Object.entries(e.changes).map(([f,v])=>`${f}: ${f==='assignedTo'?staffName(v):v}`).join(' · '):'';
+      return `<div class="nt-pending-entry"><div><b>${clean(e.taskName||templates.find(t=>t.id===e.templateTaskId)?.taskName||'Task')}</b><small>${clean(label)}</small><small>${clean(detail)}</small></div><button type="button" class="btn secondary small" data-pending-remove="${clean(key)}">Undo</button></div>`;
+    }).join(''):'<p class="muted">No pending changes. Click any weekday cell or select Bulk Edit.</p>';
+  }
+  $('#ntPendingList').addEventListener('click',e=>{
+    const b=e.target.closest('[data-pending-remove]');if(!b)return;
+    pending.delete(b.dataset.pendingRemove);$('#ntPendingReviewBox').hidden=true;renderWeek();
+  });
+  $('#ntPendingDiscard').onclick=async()=>{
+    if(!pending.size)return;
+    const ok=await confirmAction({title:'Discard all unsaved changes?',message:`Discard ${pending.size} changes without saving?`,confirmText:'Discard'});
+    if(ok){pending.clear();$('#ntPendingReviewBox').hidden=true;renderWeek();}
+  };
+  $('#ntPendingReview').onclick=()=>runActionOnce($('#ntPendingReview'),reviewPending);
+  async function reviewPending(){
+    if(!pending.size)return;
+    const entries=[...pending.values()],box=$('#ntPendingReviewBox');box.hidden=false;
+    if(entries.some(e=>['once','skip'].includes(e.scope)&&!isDateOnlyAllowed(e.date)))return box.innerHTML='<p class="nt-editor-error">A Date Only change is outside the 90-day limit. Remove it from the pending queue.</p>';
+    try{
+      const groups=new Map();
+      for(const e of entries.filter(e=>e.scope==='future')){
+        const key=e.effectiveFrom;
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push({templateTaskId:e.templateTaskId,day:e.day,changes:e.changes});
+      }
+      const result=(await reviewRead(Promise.all([...groups].map(([date,edits])=>previewRecurringExceptions(edits,date))),'Pending exception review')).flat();
+      const warnings=[...new Set(result.map(x=>`${x.date} · ${x.taskName}`))];
+      box.innerHTML=`<h3>Review all ${entries.length} changes</h3>
+        <p class="nt-editor-note">One confirmed save applies these changes as an atomic Firestore transaction. Past completed records remain untouched.</p>
+        <div class="nt-pending-review-list">${entries.map(e=>`<div><b>${clean(e.taskName||'Task')}</b><small>${clean(e.scope==='future'?`Every ${e.day} from ${e.effectiveFrom}`:e.scope==='rename'?`Global rename from ${e.effectiveFrom}`:e.scope==='lifecycle'?`${e.type} from ${e.date}`:`${e.scope} · ${e.date}`)}</small><small>${clean(e.changes?JSON.stringify(e.changes):e.newName||'')}</small></div>`).join('')}</div>
+        ${warnings.length?`<div class="nt-editor-warning">${warnings.length} existing one-date exception(s) found: ${warnings.slice(0,10).map(clean).join(' · ')}<label><input type="checkbox" id="ntPendingReplace"> Replace exceptions within the 90-day review window</label></div>`:''}
+        <div class="nt-editor-actions"><button type="button" class="btn secondary" id="ntPendingBack">Keep editing</button><button type="button" class="btn" id="ntPendingCommit">Confirm Save All (${entries.length})</button></div><div class="nt-editor-error" id="ntPendingError"></div>`;
+      box.querySelector('#ntPendingBack').onclick=()=>box.hidden=true;
+      box.querySelector('#ntPendingCommit').onclick=()=>runActionOnce(box.querySelector('#ntPendingCommit'),async()=>{
+        const b=box.querySelector('#ntPendingCommit');setButtonLoading(b,true,'Saving changes…');
+        try{
+          await saveMixedScheduleEdits(entries,user,{replaceExceptions:Boolean(box.querySelector('#ntPendingReplace')?.checked)});
+          pending.clear();box.hidden=true;showToast(`${entries.length} changes saved together.`,`success`);
+          await loadWeek();await refreshDay();
+        }catch(error){box.querySelector('#ntPendingError').textContent=error.message||'Save failed. No changes removed from pending queue.';}
+        finally{if(b.isConnected)setButtonLoading(b,false);}
+      });
+    }catch(error){box.innerHTML=`<div class="nt-editor-error">${clean(error.message||'Review failed; nothing saved.')}</div><button class="btn secondary small" type="button" id="ntPendingRetry">Retry Review</button>`;box.querySelector('#ntPendingRetry').onclick=reviewPending;}
   }
   const bulkChoices=[['assignedTo','Assigned staff'],['sourceTime','Scheduled time'],['slotId','Time slot'],['effortMinutes','Effort minutes'],['reportCategory','Category'],['photoRequired','Photo required']];
   function bulkValueHTML(key,controlId){
@@ -484,18 +616,16 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
       <p class="nt-editor-note">Date-only changes are limited to 90 days ahead. Recurring rules continue indefinitely. Existing exceptions outside the review window and completed history stay untouched.</p>
       <div class="nt-editor-actions"><button type="button" id="ntBulkBack" class="btn secondary">Back</button><button type="button" id="ntBulkCommit" class="btn">Confirm & Save</button></div><div class="nt-editor-error"></div></div>`;
     box.querySelector('#ntBulkBack').onclick=()=>box.hidden=true;
-    box.querySelector('#ntBulkCommit').onclick=()=>runActionOnce(box.querySelector('#ntBulkCommit'),async()=>{
-      const button=box.querySelector('#ntBulkCommit');button.disabled=true;
-      try{
-        if(scope==='future')await saveBulkRecurringEdits({changes:edits,effectiveFrom:effective,replaceExceptions:box.querySelector('input[name="ntBulkConflict"]:checked')?.value==='replace'},user);
-        else{
-          const dates=[...new Set(edits.map(c=>dateOf(c.day)))];await Promise.all(dates.map(ensureTasksForDate));
-          const rows=await Promise.all(dates.map(d=>getTasksForDate(d,{ensure:false}))),byDate=new Map(dates.map((d,i)=>[d,rows[i]]));
-          const patches=edits.map(c=>{const date=dateOf(c.day),task=byDate.get(date).find(x=>x.templateTaskId===c.templateTaskId&&!['completed','cancelled'].includes(x.status));if(!task)throw new Error('One selected task is no longer editable.');return {taskId:task.id,date,changes:c.changes};});
-          await saveBulkDayEdits(patches,user);
-        }
-        selected.clear();box.hidden=true;showToast('Bulk changes saved.','success');await loadWeek();await refreshDay();
-      }catch(e){box.querySelector('.nt-editor-error').textContent=e.message||'Bulk save failed.';}finally{button.disabled=false;}
-    });
+    box.querySelector('#ntBulkCommit').textContent='Add to Pending Changes';
+    box.querySelector('#ntBulkCommit').onclick=()=>{
+      for(const edit of edits){
+        const date=dateOf(edit.day);
+        addPending({scope:scope==='future'?'future':'once',templateTaskId:edit.templateTaskId,day:edit.day,
+          date,effectiveFrom:scope==='future'?effective:date,changes:edit.changes,
+          taskName:templates.find(t=>t.id===edit.templateTaskId)?.taskName||'Task'});
+      }
+      selected.clear();box.hidden=true;bulk=false;$('#ntBulkControl').hidden=true;$('#ntBulkToggle').textContent='▢ Bulk Edit';
+      renderWeek();showToast(`${edits.length} bulk edits staged. Nothing saved yet.`,'info');
+    };
   }
 }

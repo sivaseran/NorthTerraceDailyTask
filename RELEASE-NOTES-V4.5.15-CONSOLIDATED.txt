@@ -1,0 +1,80 @@
+NORTH TERRACE DAILY TASK — V4.5.15 CONSOLIDATED FULL RELEASE
+Release assembled: 01 December 2026
+Base: NorthTerraceDailyTask-main(8).zip (latest live source supplied by manager)
+Merged: V4.5.14-ROTA-FIX-PATCH(1).zip
+
+SUMMARY OF NEW CHANGES
+1) People & PINs / Staff Availability
+   - Retains the V4.5.14 fix: newly created active users (including new user IDs)
+     are listed in Staff Availability.
+   - Save Availability button for the repeating seven-day working-hours grid.
+   - Shortcut to Weekly Schedule Editor for manager task allocations.
+   - Task displays resolve current name for unfinished work; completed history remains historical.
+   - A staff member's name must actually be saved in People & PINs; no names are
+     automatically changed by installation. The separate Rota App is NOT imported.
+
+2) Schedule Editor — one review and save
+   - Normal single-cell changes stage in an unsaved manager queue.
+   - Existing Bulk Edit now stages in the SAME queue. Multi-field bulk editing retained.
+   - Repeated edits to one cell merge staged fields; no silent loss of earlier edits.
+   - Pending Changes count, per-change Undo, Discard All, Review & Save All.
+   - One Firestore transaction applies a confirmed multi-task schedule save.
+   - Search/filter, selected week and scroll position retained after saves.
+   - Editing another cell no longer reloads the schedule between edits.
+   - Date Only limited to today through 90 days ahead; recurring rules can extend
+     beyond that. Existing date-specific exceptions protected by default.
+
+3) Task management inside Weekly Schedule Editor
+   - Clear statuses for Not scheduled, Paused, Ended, Weekday removed.
+   - Add/resume/restart task from selected cell / More Actions where appropriate.
+   - Skip This Date Only, Remove This Weekday Going Forward,
+     End Task on All Weekdays, Pause, Resume, Restart.
+   - Rename Task Globally effective from a selected date. Existing recurring
+     field values (staff, time, slot, effort, etc.) remain intact across all days
+     and already-configured future rule versions; completed historical names stay.
+   - Existing Day Editor, Cleaning, Compliance and Hot Food module settings
+     remain separate; special tasks keep their existing specialised workflows.
+
+4) Sunday Rotation Management — under Staff Availability
+   - Add/remove/reorder any active member by up/down controls.
+   - Effective-dated Sunday sequences, configurable start/end time,
+     repeat cycle and preview of next eight Sundays.
+   - Choose exactly which normal recurring Sunday tasks participate. No blanket
+     reassignment of unrelated Sunday tasks once a manager saves a configuration.
+   - Manager-approved recurring task assignments, one-day overrides and
+     completed records remain higher priority and unchanged.
+   - On rotation save, existing eligible future Sunday pending snapshots (up to
+     13 Sundays) are also refreshed in the SAME transaction. There is a protective
+     limit to avoid unsafe oversized transactions; the save fails safely.
+   - Prior rotation versions remain in configuration/audit. No Firebase reset.
+   - Changing Sunday Rotation DOES NOT alter the Staff Availability weekly-hours
+     grid and DOES NOT update the independent North Terrace Rota App.
+
+5) PWA cache updated to V4.5.15; new Sunday manager JavaScript cached.
+
+EXISTING BEHAVIOUR RETAINED
+- Existing Hot Food cooking sessions, hourly/four-hour checks, 23:00 cutoff,
+  waste logic, SFBB, Cleaning Rotation and dedicated Compliance Checks.
+- Staff PIN workflow, General View, reports, past completions and audit records.
+- No schema deletion, migration/reset or existing record purge.
+
+DEPLOYMENT
+1) Keep a ZIP backup of the live GitHub revision and Firebase export/backup.
+2) Unzip. Upload ALL CONTENTS INSIDE NorthTerraceDailyTask-main/ to the root
+   of the existing GitHub Pages repository; do not upload its parent directory.
+3) Let GitHub Pages deploy, then reopen Manager; refresh any stale PWA tab.
+4) Confirm staff names, rota saving, Weekly Editor staging, Sunday preview,
+   selected task opt-in, and historical completed tasks on one controlled week.
+5) Have a manager perform one controlled Firebase save test, and verify General
+   View on the Galaxy Tab A11 before depending on the release during trading.
+6) If something fails, revert the GitHub Pages commit and pause new changes;
+   do not delete or reset Firebase data.
+
+TEST STATUS
+PASS: Node JavaScript syntax checks, isolated Firestore transaction mock,
+      browser workflows in Chromium using a test DOM, ZIP integrity checks.
+NOT TESTED: real Firestore security rules/production writes; real browser login
+      against the store's Firebase; live PWA update on Galaxy Tab A11.
+No Firebase connection, production deployment or live data change was made in build/testing.
+
+Important: A simulated pass is NOT a guarantee of successful production writes.

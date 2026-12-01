@@ -1,0 +1,58 @@
+NORTH TERRACE DAILY TASK V4.5.15 — QA RECORD
+01 December 2026
+
+SOURCE & INTEGRITY
+- Started with current manager-provided NorthTerraceDailyTask-main(8).zip.
+- Merged every changed application file from the V4.5.14 Rota Fix Patch.
+- Updated weekly editor, store, manager UI, PWA cache; added Sunday rotation module.
+- Verified original Hot Food engine/UI/store, General View, special tasks,
+  staff application and staff.html match base source byte-for-byte.
+
+AUTOMATED STATIC TESTS (PASS)
+- All application .js files: node --check; service worker node --check.
+- No build-only QA pages included in deployment package.
+
+SIMULATED FIRESTORE STORE TESTS (PASS)
+- Read-only Sunday default: no writes when missing configuration.
+- Legacy rotation and effective-dated rotating staff across weeks, DST safe.
+- Opt-in list restricts rotating tasks; manual task assignment overrides.
+- Two weekday recurring edits and global rename in one atomic transaction.
+- Global rename preserves other weekdays' scheduled times and assignees,
+  including rules already created for later effective dates.
+- Pre-existing date-only overrides preserved; completed historical tasks intact.
+- Remove recurring weekday without removing other weekdays.
+- Single-day skip and temporary assignment do not alter recurring settings.
+- End then Restart lifecycle stays auditable.
+- No writes for rejected historical dates, mismatched weekday or date-only
+  changes outside rolling 90-day limit.
+- Changing Sunday sequence reconciles already-generated eligible future
+  pending Sunday task records; protects completed, date-only overrides,
+  unrelated tasks and manager overrides.
+
+CHROMIUM UI WORKFLOW TESTS (PASS)
+- Normal edits of separate task/day cells stage without writing.
+- Reopening a staged cell and editing another field keeps both changes.
+- Single Review & Save All writes one batch and clears pending queue.
+- Bulk selection and the same shared pending queue.
+- Undo one pending change; review and commit remaining changes.
+- Global rename stages and saves through the common flow.
+- Ended task shown as Ended and Restart can be staged.
+- Pending edits and task search survive navigating to another week.
+- Sunday reorder, add staff, opt-in task selection, eight-week preview,
+  and explicit Save Sunday Rotation.
+- No uncaught browser JavaScript errors in exercised workflows.
+
+LIMITATIONS / CONTROLLED ACCEPTANCE
+- Tests used a mocked Firestore adapter and injected modules in headless
+  Chromium; NOT connected to the production Firebase database.
+- No real Firebase read/write rules, security/permissions or race with another
+  live manager were exercised. The code contains transaction checks, but these
+  require confirmation with real data.
+- No live shop device, Samsung Galaxy Tab A11 or installed PWA was tested.
+- No full end-to-end Hot Food or Cleaning workflow was repeated (source files
+  were byte-for-byte preserved). An operating-hours smoke test is advised.
+- One manager should test a saved weekly edit and Sunday change in a
+  controlled period after deployment, with rollback ready.
+
+RESULT: Candidate release package built and passed available local tests.
+It is ready for MANAGER REVIEW and controlled deployment, not verified live.

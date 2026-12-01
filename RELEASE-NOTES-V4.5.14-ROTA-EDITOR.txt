@@ -1,0 +1,43 @@
+North Terrace Daily Task — V4.5.14 — Rota / Staff Name Fix (1 Dec 2026)
+
+WHAT CHANGED
+- Staff Availability now lists all active staff and assignees, including new people
+  created through People & PINs (e.g. Gobind / Thiru).
+- A Save Availability button is now available after the weekly grid.
+- A shortcut opens the existing Weekly Schedule Editor to adjust task ownership.
+- Current/future unfinished task views display renamed staff using the current
+  People & PINs record, while completed historical task names remain unchanged.
+- Adds clearer help explaining that working hours and task assignments are
+  different. Saving one does not change the other.
+- Service-worker cache updated for tablet / desktop refresh.
+
+IMPORTANT LIMITATION
+- Staff Availability remains a CURRENT REPEATING WEEK, not an effective-dated
+  rota history. Saving changed hours updates the weekly pattern now. Do not
+  use it expecting a historical/dated snapshot.
+- Existing recurring task assignments must be changed separately in Schedule
+  Editor > Weekly Editor, using the forward effective date.
+- No staff names, working hours, task templates, PINs or Firebase records are
+  changed automatically by deploying this patch.
+
+DEPLOYMENT
+Upload/recreate these five files in the same GitHub locations:
+  manager.html
+  js/manager.js
+  js/weekly-workspace.js
+  css/style.css
+  service-worker.js
+No changes to icons or Firebase rules are needed. Keep a backup of the current
+GitHub commit for rollback. Open Manager > Staff Availability and refresh.
+
+DEVICE ACCEPTANCE CHECKS
+1. Verify Gobind and Thiru appear in availability after the initial nine.
+2. Update one legitimate shift and Save Availability from below the grid.
+3. Reload: the saved shift remains visible.
+4. Edit an assignee in Weekly Schedule Editor; validate future, not past, date.
+5. Confirm current renamed staff is shown in pending tasks and historical
+   completed task names are unchanged.
+
+TEST COVERAGE
+Static source checks and JS syntax checks can be completed locally. Live
+Firestore write/permission tests require the production Manager session.

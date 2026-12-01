@@ -2743,3 +2743,77 @@ body.nt-manager-desktop .nt-manager-logout{white-space:nowrap;flex:0 0 auto}
 .hf-modal .hf-session-row>small{color:#536d82}
 .hf-modal .hf-session-row .hf-session-outcome{color:#31576f}
 .hf-modal .hf-session-row label{color:#293f55}
+
+/* V4.5.14 — Current rota editor: new members and reachable save actions */
+.availability-rota-explainer{
+  padding:13px 16px;margin:8px 0 12px;border:1px solid #496b85;
+  background:#17283a;border-radius:12px;color:#e9f3fb;
+}
+.availability-rota-explainer>strong{display:block;font-size:14px;margin-bottom:4px}
+.availability-rota-explainer>span{display:block;font-size:12px;color:#9bcce7}
+.availability-rota-explainer p{font-size:12px;line-height:1.5;margin:7px 0 0;color:#d4e4ef}
+.availability-rota-explainer p strong{color:#ffffff}
+.availability-save-actions{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px;
+  margin:12px 0;border:1px solid #456079;border-radius:12px;background:#1d2f42;
+}
+.availability-save-actions>div{flex:1;min-width:260px}
+.availability-save-actions strong{display:block;color:#edf6ff;font-size:14px;margin-bottom:4px}
+.availability-save-actions small{display:block;color:#b8cbdc;font-size:12px;line-height:1.45}
+.availability-save-actions .btn{white-space:normal;text-align:center;min-height:42px}
+@media(max-width:780px){
+  .availability-save-actions>div{min-width:100%}
+  .availability-save-actions .btn{flex:1}
+}
+
+/* V4.5.15: manager-owned Sunday rotation controls */
+.nt-sunday-rotation{margin-top:20px;border:1px solid #cbd9e3;background:#fbfdff}
+.nt-rotation-config-grid{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:12px}
+.nt-rotation-config-grid label{font-weight:750;font-size:13px}
+.nt-sunday-rotation h4{margin:18px 0 6px;font-size:14px}
+.nt-rotation-person{display:flex;align-items:center;gap:8px;margin:6px 0;padding:8px 10px;background:#fff;border:1px solid #dce5eb;border-radius:9px}
+.nt-rotation-person strong{flex:1;font-size:13px}
+.nt-rotation-number{font-weight:850;color:#526779;background:#edf2f6;border-radius:8px;min-width:27px;min-height:27px;display:grid;place-items:center}
+.nt-rotation-add{display:flex;align-items:end;gap:9px;max-width:460px;margin-top:12px}
+.nt-rotation-add select{flex:1}
+.nt-rotation-task-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.nt-rotation-task{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #dce5eb;border-radius:10px;padding:8px 10px;cursor:pointer;font-size:13px}
+.nt-rotation-task input{width:18px;height:18px;min-height:auto;flex:0 0 18px;margin:0}
+.nt-rotation-task span{flex:1}.nt-rotation-task small{color:#617688}
+.nt-rotation-preview-row{display:flex;gap:12px;justify-content:space-between;padding:9px 12px;border-bottom:1px solid #e2eaf0;font-size:13px}
+.nt-rotation-preview-row time{font-variant-numeric:tabular-nums}.nt-rotation-preview-row strong{flex:1;text-align:center}
+.nt-rotation-footer{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-top:17px}
+.nt-unsaved-pill{font-size:12px;background:#fff1d4;border-radius:99px;color:#895700;padding:6px 10px;font-weight:800}
+@media(max-width:740px){.nt-rotation-config-grid{grid-template-columns:1fr}.nt-rotation-task-list{grid-template-columns:1fr}.nt-rotation-footer .btn{width:100%}}
+
+/* V4.5.15 — faster weekly editing, shared unsaved queue and global actions */
+.nt-week-find{display:flex;gap:11px;align-items:center;flex-wrap:wrap;margin-bottom:12px;color:#edf6ff;font-size:13px}
+.nt-week-find label{font-weight:800;white-space:nowrap}.nt-week-find input{margin:0;width:min(380px,100%);min-height:39px;background:#fff}
+.nt-week-find .muted{color:#acbed1;font-size:12px}
+.nt-week-cell.nt-queued-cell{border:2px solid #48c9f9!important;background:#144968!important;box-shadow:inset 0 0 0 1px rgba(72,201,249,.18)}
+.nt-week-cell .nt-queued-label{font-weight:900;color:#77e7ff!important;letter-spacing:.02em}
+.nt-pending-panel{background:#f8fbff;color:#263748;border:1px solid #8bb6d9;border-radius:13px;padding:16px;margin-top:16px}
+.nt-pending-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.nt-pending-head h3{color:#27384a;margin:0 0 4px;font-size:16px}
+.nt-pending-head p{margin:0;font-size:12px;color:#52687d}
+.nt-pending-buttons{display:flex;gap:7px;flex-wrap:wrap}
+.nt-pending-list{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:8px}
+.nt-pending-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #d4e2ed;background:#fff;padding:9px;border-radius:9px}
+.nt-pending-entry b,.nt-pending-entry small{display:block;max-width:100%;overflow-wrap:anywhere}
+.nt-pending-entry b{font-size:13px}.nt-pending-entry small{font-size:11px;color:#617484;margin-top:4px}
+.nt-pending-review-list{max-height:320px;overflow:auto;display:grid;gap:7px;margin-bottom:12px}
+.nt-pending-review-list>div{padding:10px;background:#fff;border:1px solid #d6e3ee;border-radius:8px}
+.nt-pending-review-list b,.nt-pending-review-list small{display:block;margin:3px 0}
+.nt-pending-review-list small{overflow-wrap:anywhere;color:#50687e;font-size:12px}
+#ntPendingReviewBox{margin-top:14px;border-top:1px solid #d0deea;padding-top:14px}
+#ntPendingReviewBox h3{color:#263748;margin:0 0 9px}
+#ntPendingReviewBox .nt-editor-error{color:#b0322c;font-size:13px;font-weight:750}
+@media(max-width:760px){.nt-week-find input{width:100%}.nt-pending-buttons{width:100%}.nt-pending-buttons .btn{flex:1}}
+/* Rotation chooser uses pale surfaces inside the dark Manager theme. */
+body.nt-manager-desktop .nt-rotation-person,body.nt-manager-desktop .nt-rotation-task{color:#203449}
+body.nt-manager-desktop .nt-rotation-person strong,body.nt-manager-desktop .nt-rotation-task span{color:#203449}
+body.nt-manager-desktop .nt-rotation-task small,body.nt-manager-desktop .nt-rotation-number{color:#496479}
+body.nt-manager-desktop .nt-rotation-task:hover{border-color:#3894c9;background:#f0f8ff}
+body.nt-manager-desktop .nt-sunday-rotation{background:#202d40;color:#e7f2ff;border-color:#344b65}
+body.nt-manager-desktop .nt-sunday-rotation .muted{color:#b1c6dc}
+body.nt-manager-desktop .nt-rotation-preview-row{color:#e8f2ff;border-color:#43546b}

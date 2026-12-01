@@ -1,6 +1,6 @@
 import {getSession,clearSession} from './auth.js';
 import {
-  SLOT_DEFS,todayISO,addDaysISO,formatLongDate,slotLabelForDate,slotCapacityMinutes,sundayEveningRotatorForDate,
+  SLOT_DEFS,todayISO,addDaysISO,formatLongDate,slotLabelForDate,slotCapacityMinutes,sundayEveningRotatorForDate,getSundayRotationConfig,sundayRotationVersionForDate,
   getUsers,getAssignableUsers,getSystemState,getStaffAvailability,saveStaffAvailability,getWeeklyTemplate,getSetupTasksForDate,reconcileDailyTasksForDate,bulkUpdateWeeklyTemplateRows,validateUserUniqueness,saveUser,createPerson,
   ensureTasksForDate,watchTasksForDate,getTasksForDate,
   updateDailyTask,saveFutureRule,createTaskForDate,cancelTaskToday,stopTaskFuture,saveFutureShiftCover,saveDateShiftCover,
@@ -16,6 +16,7 @@ import {ensureSpecialTasksForDate,ensureSafeUpgrades} from './special-tasks.js';
 import {reportCategoryForTask} from './task-category.js';
 import {getHotFoodConfig} from './hot-food-store.js';
 import {initUnifiedScheduleWorkspace} from './weekly-workspace.js';
+import {initSundayRotationManager} from './sunday-rotation-manager.js';
 import {
   escapeHtml,statusView,showToast,confirmAction,setButtonLoading,setInlineMessage,runActionOnce,protectClickHandler,
   setFieldError,clearFieldError,initNetworkStatus,registerAppServiceWorker
@@ -42,6 +43,8 @@ let effortWeekAnchor=todayISO();
 let effortRowsData=[];
 let effortDirty=new Map();
 let staffAvailability={};
+let sundayRotationCfg=null;
+let sundayRotationManager=null;
 const isHistoricalDate=()=>selectedDate<todayISO();
 function canonicalPersonId(selectedId='',selectedName=''){
   if(selectedId&&people.some(p=>p.id===selectedId)) return selectedId;
@@ -106,10 +109,15 @@ function slotCapacityHTML(slotId){
 
 function taskEditor(t){
   if(t.hotFoodGrouped)return `<article class="manager-task-editor compact-editor hf-manager-group"><div class="compact-task-view dense-task-row"><div class="dense-task-main"><strong class="dense-task-title">Hot Food · Hourly Display Checks</strong><small class="task-report-category">Hot Food</small></div><div class="dense-task-assignee">${t.count} automatic check(s)</div><div class="dense-task-effort">${escapeHtml(t.times.join(' · '))}</div><div class="dense-task-status">Batch-based</div><div class="dense-task-action"><button class="btn secondary small" data-hotfood-module>Hot Food</button></div></div></article>`;
-  const assignee=t.assignedName||'Unassigned';
+  const historical=isHistoricalDate();
+  // Current, unfinished tasks should show the staff member's current name after
+  // a People & PINs rename. Completed/history rows retain the recorded name.
+  const livePerson=t.assignedTo?people.find(p=>p.id===t.assignedTo):null;
+  const assignee=historical||t.status==='completed'
+    ?(t.assignedName||livePerson?.name||'Unassigned')
+    :(livePerson?.name||t.assignedName||'Unassigned');
   const unassigned=!t.assignedTo;
   const effort=Number(t.effortMinutes)>0?`${Number(t.effortMinutes)} min`:'—';
-  const historical=isHistoricalDate();
   const special=Boolean(t.specialType||t.hotFood);
   const tpl=dayTemplateMap.get(t.templateTaskId);
   const weekdays=tpl?WEEK_DAYS.map(d=>{
@@ -727,9 +735,11 @@ function validateShiftText(text){
 }
 function dayKeyLower(date){return bulkDayKey(date);}
 function availabilityTextFor(userId,date){
-  const rotator=sundayEveningRotatorForDate(date);
-  if(rotator && dayKeyLower(date)==='sun' && ['staff1','staff9','staff3','staff4'].includes(userId)){
-    return userId===rotator?'13:30-22:00':'';
+  const rotator=sundayEveningRotatorForDate(date,sundayRotationCfg);
+  const version=sundayRotationVersionForDate(sundayRotationCfg,date);
+  const participating=version?.staffIds||[];
+  if(rotator && dayKeyLower(date)==='sun' && participating.includes(userId)){
+    return userId===rotator?`${version?.start||'13:30'}-${version?.end||'22:00'}`:'';
   }
   return staffAvailability?.[userId]?.[dayKeyLower(date)]||'';
 }
@@ -830,6 +840,7 @@ function editorPersonOptions(task){
 
 async function loadStaffAvailability(){
   if(!people.length) await loadPeople();
+  sundayRotationCfg=await getSundayRotationConfig();
   let stored=await getStaffAvailability();
   if(!stored?.week){
     staffAvailability=structuredClone(DEFAULT_STAFF_AVAILABILITY);
@@ -838,13 +849,26 @@ async function loadStaffAvailability(){
     staffAvailability={...structuredClone(DEFAULT_STAFF_AVAILABILITY),...stored.week};
   }
 
-  const team=people.filter(p=>/^staff\d+$/.test(p.id)).sort((a,b)=>(Number(a.staffId)||999)-(Number(b.staffId)||999));
+  // Newly created team members have person_* document IDs. Availability is
+  // based on role/active state, never on the historical staff1..staff9 ID shape.
+  const team=people.filter(p=>p.active!==false&&(p.role==='staff'||p.role==='assignee'))
+    .sort((a,b)=>(Number(a.staffId)||999)-(Number(b.staffId)||999)||String(a.name||'').localeCompare(String(b.name||'')));
+  const count=$('#availabilityPeopleCount');
+  if(count) count.textContent=`${team.length} active team member${team.length===1?'':'s'} · new staff included`;
+  await sundayRotationManager?.load();
   $('#availabilityRows').innerHTML=team.map(p=>`
     <tr data-user="${p.id}">
       <th>${escapeHtml(p.name||p.id)}</th>
       ${AVAIL_DAY_ORDER.map(day=>`<td><input class="availability-input" data-day="${day}" value="${escapeHtml(staffAvailability?.[p.id]?.[day]||'')}" placeholder="Off"></td>`).join('')}
     </tr>`).join('');
 }
+// The additional button below the table is easier to reach on desktop after
+// editing lower rows; it invokes the same validated save, not a second write.
+$('#saveAvailabilityBottom').onclick=()=>$('#saveAvailability').click();
+$('#openWeeklyFromRota').onclick=()=>{
+  document.querySelector('.manager-nav button[data-section="schedule"]')?.click();
+  $('#ntWeekTab')?.click();
+};
 $('#saveAvailability').onclick=async()=>{
   const next=structuredClone(staffAvailability||{});
   let invalid=null;
@@ -869,7 +893,8 @@ $('#saveAvailability').onclick=async()=>{
     return;
   }
 
-  const btn=$('#saveAvailability');
+  const btn=$('#saveAvailability'),bottomBtn=$('#saveAvailabilityBottom');
+  bottomBtn.disabled=true;
   setButtonLoading(btn,true,'Saving…');
   try{
     await saveStaffAvailability(next,user);
@@ -882,6 +907,7 @@ $('#saveAvailability').onclick=async()=>{
     setInlineMessage($('#availabilityResult'),error.message||'Could not save staff availability.','error');
   }finally{
     setButtonLoading(btn,false);
+    bottomBtn.disabled=false;
   }
 };
 
@@ -1748,6 +1774,7 @@ const finalSetup=await ensureFinalV36Schedule();
     );
   }
   await loadPeople();
+  sundayRotationManager=initSundayRotationManager({user,getPeople:()=>people,onSaved:async()=>{sundayRotationCfg=await getSundayRotationConfig();await bindDate();}});
   initUnifiedScheduleWorkspace({getDate:()=>selectedDate,getPeople:()=>people,refreshDay:bindDate,user});
   // Single-flight protection begins BEFORE confirm/validation/network for all manager writes.
   // Day task rows are protected by their own delegated runActionOnce handlers.
