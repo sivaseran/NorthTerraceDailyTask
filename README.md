@@ -1,58 +1,22 @@
-# North Terrace Daily Task — V3.8 Production
+# North Terrace Daily Task — V4.5.18 (source package)
 
-Live operations and daily-task application for North Terrace Service Station.
+North Terrace Daily Task is a browser-based operations board and manager workspace with recurring tasks, Cleaning Rotation, compliance, hot food, and reporting.
 
-## Live apps
+## V4.5.18 changes
+- Cleaning Rotation: current active staff list refreshed on opening; selected assignments retained; Review & Save at top and bottom; unsaved status; manager confirmation; server-side read-back; retry-friendly failure messages.
+- Following a verified Cleaning Rotation save, existing unfinished future cleaning tasks are synchronised; if this second phase fails, the UI reports the partial success rather than claiming everything completed.
+- Sunday: automatic Sunday rotating-owner calculation disabled for newly planned tasks and weekly previews. Use the regular Weekly Editor and assign an active staff/assignee profile named “Rotation” to Sunday tasks if needed. The person completing a task authenticates using their own individual PIN, and the actual completer is recorded. No shared credential is required.
+- Historic and completed tasks remain untouched. Previously saved pending Sunday tasks are not automatically migrated or overwritten; managers should review existing future Sunday assignments and adjust through the Day/Weekly Editor as needed.
+- Obsolete Sunday rotation configuration panel/module removed. Existing stored Sunday configuration remains in Firestore for historical compatibility and is not deleted by this release.
 
-### North Terrace General View
-- URL: https://sivaseran.github.io/NorthTerraceDailyTask/
-- Installed name: **North Terrace General View**
-- Short name: **NT General**
-- Opens directly to the shared live operations view; no login is required to view it.
-- Designed primarily for the shared store tablet, with a compact responsive phone layout.
+## Structure
+- `index.html`: General View; `manager.html`: manager workspace.
+- `js/`: operational logic; `css/`: styling; `staff-app/`: staff views.
+- `service-worker.js` and `staff-app/sw.js`: app caching.
 
-### North Terrace Staff Tasks
-- URL: https://sivaseran.github.io/NorthTerraceDailyTask/staff-app/
-- Installed name: **North Terrace Staff Tasks**
-- Short name: **NT Staff**
-- Separate installable PWA for individual staff access using the existing staff PIN workflow.
-
-## PWA configuration
-
-The two apps have separate PWA identities, manifests, scopes, service workers, caches and icons.
-
-General View:
-- Manifest ID: `/NorthTerraceDailyTask/`
-- Start URL: `/NorthTerraceDailyTask/`
-- Scope: `/NorthTerraceDailyTask/`
-
-Staff Tasks:
-- Manifest ID: `/NorthTerraceDailyTask/staff-app/`
-- Start URL: `/NorthTerraceDailyTask/staff-app/`
-- Scope: `/NorthTerraceDailyTask/staff-app/`
-
-Both use the North Terrace theme:
-- Theme/background: `#1A1F2B`
-- Electric-blue accent: `#3DB4F2`
-
-## V3.8 presentation changes
-
-- North Terrace charcoal/navy + electric-blue visual theme.
-- Separate General View and Staff Tasks PWA identities and icons.
-- Compact mobile General View with reduced header/navigation space.
-- Current operational slot prioritised on mobile.
-- Tablet remains the primary operations-board layout.
-- Existing task completion, scheduling, assignment, reporting, alerts and Firebase workflows are retained.
-
-## Deployment
-
-The contents of this package belong directly in the root of the GitHub repository `NorthTerraceDailyTask`.
-Do not upload the package as an extra nested folder.
-
-The `staff-app/` directory must remain as a subfolder.
-
-For Android deployment, Samsung Internet can be used to open each live URL and install/add each PWA separately.
-
-V4.4 full consolidated release: see RELEASE-NOTES-V4.4.txt and DEPLOYMENT-V4.4-CHECKLIST.txt.
-
-V4.5 full consolidated build (corrected four-hour final Hot Food check): see RELEASE-NOTES-V4.5.txt and DEPLOYMENT-V4.5-CHECKLIST.txt.
+## Deployment and checks
+- Deploy the entire ZIP contents together to the existing application path, then update installed device caches.
+- First validate in a non-production Firebase environment, including Firestore permissions, task persistence, new-staff assignment and completion under individual PINs.
+- Check existing future Sunday task snapshots before treating the manual assignment migration as complete.
+- Static checks do not establish live Firestore availability or permission correctness.
+- Do not commit passwords, credential values, staff PIN values, secrets, or private operational configuration in documentation.

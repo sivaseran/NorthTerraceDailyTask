@@ -1,7 +1,7 @@
 /* V4.3 Manager — module configuration is the source of truth.
    Monthly projections are read only and never create tasks merely by viewing. */
 import {
-  getCleaningConfig,saveCleaningConfig,projectCleaningSchedule,syncFutureCleaningRules,
+  getCleaningConfig,verifyCleaningConfigOnServer,saveCleaningConfig,projectCleaningSchedule,syncFutureCleaningRules,
   getComplianceConfig,saveComplianceConfig,getComplianceRecords,COMPLIANCE_STANDARD,
   createComplianceOneWeek,syncFutureComplianceDefinitions
 } from './special-tasks.js';
@@ -26,7 +26,7 @@ export async function initSpecialManager(user){
     <section id="cleaning" class="manager-section" hidden>
       <div class="page-heading"><div><h2>Cleaning Rotation</h2><p>One rotation sequence · one schedule · monthly visibility.</p></div></div>
       ${tabs('cleaning',[['settings','Rotation Settings'],['month','Monthly Schedule'],['workload','Workload Summary'],['history','History & Exceptions']])}
-      <div data-panel="settings" class="card elevated"><div class="section-intro"><h3>Cleaning rules & rotation areas</h3><button class="btn" id="cleanSave">Save Permanent Settings</button></div><p class="muted">Changes here affect future occurrences. Default effort is 60 minutes; staff assignment and area order are managed only here.</p><div id="cleanRows" class="special-config-list"></div><button id="cleanAdd" class="btn secondary" type="button">+ Add Cleaning Rule</button></div>
+      <div data-panel="settings" class="card elevated"><div class="section-intro"><h3>Cleaning rules & rotation areas</h3><span id="cleanDirty" class="nt-unsaved-pill" hidden>Unsaved changes</span><button class="btn" id="cleanSave" type="button">Review &amp; Save Changes</button></div><p class="muted">Changes here affect future occurrences. Default effort is 60 minutes; staff assignment and area order are managed only here.</p><div id="cleanRows" class="special-config-list"></div><div class="nt-editor-actions"><button id="cleanAdd" class="btn secondary" type="button">+ Add Cleaning Rule</button><button id="cleanSaveBottom" class="btn" type="button">Review &amp; Save Changes</button></div><p id="cleanSaveStatus" class="muted" role="status" aria-live="polite">No unsaved changes.</p><div id="cleanReview" class="nt-review-plan" hidden></div></div>
       <div data-panel="month" class="card elevated" hidden><h3>Monthly Cleaning Schedule</h3><div class="nt-module-tools"><label>Month<input id="cleanMonth" type="month" value="${currentMonth()}"></label><label>Staff<select id="cleanStaffFilter"><option value="">All staff</option></select></label><label>Status<select id="cleanStatusFilter"><option value="">All statuses</option><option value="scheduled">Scheduled</option><option value="pending">Pending</option><option value="completed">Completed</option><option value="missed">Missed</option><option value="cancelled">Cancelled</option></select></label><label>Area<input id="cleanAreaFilter" placeholder="Find area"></label><button class="btn" id="cleanLoad">Load Month</button></div><div id="cleanMonthly"></div></div>
       <div data-panel="workload" class="card elevated" hidden><h3>Cleaning Workload Summary</h3><p class="muted">Planned minutes based on 60-minute default, per-rule setting and saved date-only exceptions.</p><div id="cleanWorkload"></div></div>
       <div data-panel="history" class="card elevated" hidden><h3>Cleaning History & Exceptions</h3><div id="cleanHistory"></div></div>
@@ -41,11 +41,27 @@ export async function initSpecialManager(user){
     </section>`);
   for(const sectionName of ['cleaning','compliance']){
     const section=$('#'+sectionName),btn=nav.querySelector(`[data-section="${sectionName}"]`);
-    btn.onclick=()=>{nav.querySelectorAll('button[data-section]').forEach(b=>b.classList.remove('active'));btn.classList.add('active');document.querySelectorAll('.manager-section').forEach(p=>p.hidden=true);section.hidden=false;};
+    btn.onclick=()=>{nav.querySelectorAll('button[data-section]').forEach(b=>b.classList.remove('active'));btn.classList.add('active');document.querySelectorAll('.manager-section').forEach(p=>p.hidden=true);section.hidden=false;if(sectionName==='cleaning')openCleaning().catch(err=>showToast('Cleaning staff list could not refresh: '+err.message,'error'));};
     section.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{setTab(section,b.dataset.tab);if(sectionName==='cleaning'&&b.dataset.tab!=='settings')loadCleaningMonth();if(sectionName==='compliance'&&b.dataset.tab==='tasks')renderComplianceTasks();if(sectionName==='compliance'&&['report','history'].includes(b.dataset.tab))loadComplianceMonth();});
   }
-  const users=await getAssignableUsers(),byId=names(users),userSelect=(selected='')=>users.map(u=>`<option value="${e(u.id)}" ${u.id===selected?'selected':''}>${e(u.name||u.id)}</option>`).join('');
-  let cleaning=await getCleaningConfig(),compliance=await getComplianceConfig(),lastCleaning=[];
+  let users=await getAssignableUsers();let byId=names(users);const userSelect=(selected='')=>`<option value="" ${!selected?'selected':''}>Unassigned</option>`+users.map(u=>`<option value="${e(u.id)}" ${u.id===selected?'selected':''}>${e(u.name||u.id)}</option>`).join('')+(selected&&!users.some(u=>u.id===selected)?`<option value="${e(selected)}" selected>Previously assigned (inactive or missing)</option>`:'');
+  let cleaning=structuredClone(await getCleaningConfig()),compliance=await getComplianceConfig(),lastCleaning=[];
+  let savedCleaning=JSON.stringify(cleaning.items||[]),cleanDirty=false,cleanSaving=false;
+  const status=message=>{$('#cleanSaveStatus').textContent=message;};
+  function setCleaningDirty(flag=true){cleanDirty=flag;$('#cleanDirty').hidden=!flag;$('#cleanSave').disabled=cleanSaving;$('#cleanSaveBottom').disabled=cleanSaving;status(flag?'Unsaved changes — review and save before leaving.':'All changes saved.');if(flag)$('#cleanReview').hidden=true;}
+  async function refreshCleaningPeople(){
+    const selection=$('#cleanStaffFilter').value;
+    const current=await getAssignableUsers();users=current;byId=names(users);
+    $('#cleanStaffFilter').innerHTML='<option value="">All staff</option>'+users.map(u=>`<option value="${e(u.id)}">${e(u.name||u.id)}</option>`).join('');
+    // Preserve changes typed before the refresh (including unsaved new rules).
+    renderCleaning();$('#cleanStaffFilter').value=selection;
+  }
+  async function openCleaning(){
+    if(!cleanDirty){cleaning=structuredClone(await getCleaningConfig());savedCleaning=JSON.stringify(cleaning.items||[]);}
+    else collectCleaning();
+    await refreshCleaningPeople();
+    setCleaningDirty(cleanDirty);
+  }
   const cfgSelect=(value,values)=>values.map(x=>`<option value="${e(x[0])}" ${x[0]===value?'selected':''}>${e(x[1])}</option>`).join('');
   function renderCleaning(){
     $('#cleanRows').innerHTML=(cleaning.items||[]).map((r,i)=>`<div class="special-rule" data-i="${i}">
@@ -58,13 +74,47 @@ export async function initSpecialManager(user){
       <label class="field">Cleaning areas — one per line, in sequence<textarea rows="5" data-k="areas">${e((r.areas||[]).join('\n'))}</textarea></label>
       <div class="day-checks"><label><input type="checkbox" data-k="missingLabels" ${r.missingLabels?'checked':''}> Place missing labels</label><label><input type="checkbox" data-k="photo" ${r.photo?'checked':''}> Existing cleaning photo requirement</label><label><input type="checkbox" data-k="active" ${r.active!==false?'checked':''}> Active</label></div>
       <div class="nt-readonly">Next area: ${e((r.areas||[])[Number(r.nextIndex||0)%(r.areas||[]).length]||'—')} · Preview preserves rotation position</div></div>`).join('');
-    $('#cleanRows').querySelectorAll('.special-rule').forEach(el=>{const i=Number(el.dataset.i);el.querySelector('[data-remove]').onclick=()=>{if(!confirm('Remove this rule from future schedules? Historical records remain.'))return;collectCleaning();cleaning.items.splice(i,1);renderCleaning();};});
+    $('#cleanRows').querySelectorAll('.special-rule').forEach(el=>{const i=Number(el.dataset.i);el.querySelector('[data-remove]').onclick=()=>{if(!confirm('Remove this rule from future schedules? Historical records remain.'))return;collectCleaning();cleaning.items.splice(i,1);renderCleaning();setCleaningDirty();};});
   }
   function collectCleaning(){for(const el of $('#cleanRows').querySelectorAll('.special-rule')){const r=cleaning.items[Number(el.dataset.i)];const val=k=>el.querySelector(`[data-k="${k}"]`);r.staffId=val('staffId').value;r.time=val('time').value;r.effortMinutes=Number(val('effortMinutes').value);if(!Number.isInteger(r.effortMinutes)||r.effortMinutes<1)throw Error('Effort must be at least 1 minute.');r.mode=val('mode').value;r.nextIndex=Math.max(0,Number(val('nextIndex').value||1)-1);r.days=[...el.querySelectorAll('[data-day]:checked')].map(x=>x.dataset.day);r.areas=val('areas').value.split('\n').map(x=>x.trim()).filter(Boolean);r.missingLabels=val('missingLabels').checked;r.photo=val('photo').checked;r.active=val('active').checked;}}
-  renderCleaning();$('#cleanAdd').onclick=()=>{try{collectCleaning();cleaning.items.push({id:'rule-'+Date.now(),staffId:users[0]?.id||'',days:['Mon'],time:'14:01',effortMinutes:60,mode:'rotate',areas:['New cleaning area'],nextIndex:0,missingLabels:false,photo:false,active:true});renderCleaning();}catch(err){showToast(err.message,'error');}};
-  $('#cleanSave').onclick=async()=>{try{collectCleaning();await saveCleaningConfig(cleaning.items,user);await syncFutureCleaningRules(cleaning,user);showToast('Cleaning rules saved. Completed history is unchanged.','success');}catch(err){showToast(err.message,'error');}};
-  protectClickHandler($('#cleanSave'));
-  $('#cleanStaffFilter').insertAdjacentHTML('beforeend',userSelect());
+  renderCleaning();$('#cleanRows').addEventListener('input',()=>setCleaningDirty());$('#cleanRows').addEventListener('change',()=>setCleaningDirty());$('#cleanAdd').onclick=()=>{try{collectCleaning();cleaning.items.push({id:'rule-'+Date.now(),staffId:users[0]?.id||'',days:['Mon'],time:'14:01',effortMinutes:60,mode:'rotate',areas:['New cleaning area'],nextIndex:0,missingLabels:false,photo:false,active:true});renderCleaning();setCleaningDirty();}catch(err){showToast(err.message,'error');}};
+  const saveCleaning=async()=>{
+    if(cleanSaving)return;
+    try{collectCleaning();}catch(err){showToast(err.message,'error');return;}
+    const proposed=structuredClone(cleaning.items||[]);
+    if(proposed.some(r=>r.active!==false&&(!r.staffId||!users.some(u=>u.id===r.staffId)))){showToast('Select an active staff member for each active Cleaning Rotation rule.','error');return;}
+    if(JSON.stringify(proposed)===savedCleaning){setCleaningDirty(false);return;}
+    const previous=JSON.parse(savedCleaning),previousById=new Map(previous.map(r=>[r.id,r]));
+    const changed=proposed.filter(r=>JSON.stringify(r)!==JSON.stringify(previousById.get(r.id))).map(r=>`${(r.areas||[]).join(', ').slice(0,70)}: ${byId.get(previousById.get(r.id)?.staffId)||'New'} → ${byId.get(r.staffId)||'Unassigned'}; ${(r.days||[]).join(', ')} at ${r.time}`);
+    const removed=previous.filter(r=>!proposed.some(next=>next.id===r.id)).map(r=>`Removed future rule: ${(r.areas||[]).join(', ').slice(0,70)}`);
+    const details=[...changed,...removed].slice(0,12).join('\n')+((changed.length+removed.length)>12?'\n…additional changes not shown':'')+'\nCompleted history remains unchanged. Date-only overrides are retained.';
+    const confirmed=await confirmAction({title:'Review Cleaning Rotation changes',message:`Save ${proposed.length} rules (${changed.length} added/changed, ${removed.length} removed)?`,details,confirmText:'Confirm & Save Cleaning Rotation'});
+    if(!confirmed)return;
+    cleanSaving=true;$('#cleanSave').disabled=true;$('#cleanSaveBottom').disabled=true;
+    status('Saving cleaning settings…');
+    try{
+      await saveCleaningConfig(proposed,user);
+      const verified=await verifyCleaningConfigOnServer();
+      if(JSON.stringify(verified.items||[])!==JSON.stringify(proposed))throw Error('The saved cleaning rules could not be verified. Reload the module and try again.');
+      cleaning=structuredClone(verified);savedCleaning=JSON.stringify(proposed);cleanDirty=false;
+      $('#cleanDirty').hidden=true;
+      status('Settings saved and verified. Updating existing unfinished future cleaning tasks…');
+      try{const result=await syncFutureCleaningRules(cleaning,user);status(`Saved and verified. ${result.updated} pending future tasks updated; ${result.cancelled} superseded tasks cancelled. Completed history preserved.`);showToast('Cleaning Rotation saved successfully.','success');}
+      catch(syncError){status('Settings saved and verified, but some existing pending tasks could not be updated: '+(syncError.message||syncError));showToast('Cleaning settings saved; pending task synchronisation needs attention.','warning');}
+      renderCleaning();
+    }catch(err){cleanDirty=true;$('#cleanDirty').hidden=false;status('Save failed: '+(err.message||err)+'. Your edits are still on screen.');showToast('Cleaning save failed: '+(err.message||err),'error');}
+    finally{cleanSaving=false;$('#cleanSave').disabled=false;$('#cleanSaveBottom').disabled=false;}
+  };
+  $('#cleanSave').onclick=saveCleaning;$('#cleanSaveBottom').onclick=saveCleaning;
+  protectClickHandler($('#cleanSave'));protectClickHandler($('#cleanSaveBottom'));
+  window.addEventListener('beforeunload',event=>{if(cleanDirty){event.preventDefault();event.returnValue='';}});
+  nav.addEventListener('click',event=>{
+    const button=event.target.closest('button[data-section]');
+    if(button&&button.dataset.section!=='cleaning'&&cleanDirty&&!cleanSaving){
+      if(!confirm('Cleaning Rotation has unsaved changes. Leave without saving?')){event.stopImmediatePropagation();event.preventDefault();}
+      else{cleanDirty=false;$('#cleanDirty').hidden=true;}
+    }
+  },true);
   async function loadCleaningMonth(){
     const month=$('#cleanMonth').value;if(!month)return;const [from,to]=monthRange(month);
     try{

@@ -1,4 +1,4 @@
-const CACHE='north-terrace-general-v4-5-17-namefix-20261201';
+const CACHE='north-terrace-general-v4-5-18-cleaning-simple-sunday-20261202';
 const CACHE_PREFIX='north-terrace-general-';
 const ASSETS=[
   '/NorthTerraceDailyTask/',
@@ -17,7 +17,6 @@ const ASSETS=[
   '/NorthTerraceDailyTask/js/staff.js',
   '/NorthTerraceDailyTask/js/manager.js',
   '/NorthTerraceDailyTask/js/weekly-workspace.js',
-  '/NorthTerraceDailyTask/js/sunday-rotation-manager.js',
   '/NorthTerraceDailyTask/js/exception-review.js',
   '/NorthTerraceDailyTask/js/reports.js',
   '/NorthTerraceDailyTask/js/hot-food-store.js',

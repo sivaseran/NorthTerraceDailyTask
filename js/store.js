@@ -559,19 +559,14 @@ async function resolveAssignee(rule,users){
 }
 
 export async function getPlannedTasksForDate(date){
-  const [templates,users,coverRules,lifecycle,sundayConfig]=await Promise.all([getWeeklyTemplate(),getUsers(),getShiftCoverRules(),getTaskLifecycleRules(),dayKey(date)==='Sun'?getSundayRotationConfig():Promise.resolve(null)]);
+  const [templates,users,coverRules,lifecycle]=await Promise.all([getWeeklyTemplate(),getUsers(),getShiftCoverRules(),getTaskLifecycleRules()]);
   const rows=[];
   for(const t of templates){
     const rule=ruleForDate(t,date);
     if(!rule||rule.active===false||isLifecycleInactive(lifecycle.get(t.id)||[],date)) continue;
     let assigned=await resolveAssignee(rule,users);
-    // Default Sunday rotation applies only until a manager explicitly takes ownership
-    // of this task/weekday assignment. A deliberate recurring assignment must win.
-    if(isSundayEveningRotationTime(date,rule.sourceTime||'',sundayConfig,t.id)&&!rule.rotationAssignmentOverride){
-      const rotationId=sundayEveningRotatorForDate(date,sundayConfig);
-      const rotationUser=users.find(u=>u.id===rotationId);
-      assigned={id:rotationId,name:rotationUser?.name||'Sunday rotation'};
-    }
+    // V4.5.18: no automatic Sunday overrides. The manager's saved
+    // recurring weekday assignee takes precedence, including “Rotation”.
     if(t.recurring&&t.frequencyMinutes){
       const source=String(rule.sourceTime||'');
       const mm=[...source.matchAll(/(\d{1,2}):(\d{2})/g)];

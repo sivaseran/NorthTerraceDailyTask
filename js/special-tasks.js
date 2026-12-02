@@ -1,4 +1,4 @@
-import {db,collection,doc,getDoc,getDocs,setDoc,updateDoc,query,where,serverTimestamp,runTransaction} from './firebase.js';
+import {db,collection,doc,getDoc,getDocFromServer,getDocs,setDoc,updateDoc,query,where,serverTimestamp,runTransaction} from './firebase.js';
 import {getUsers,getStaffAvailability,getShiftCoverRules,slotForClock,todayISO,addDaysISO} from './store.js';
 
 const CLEANING_DOC='cleaningRotation';
@@ -26,6 +26,7 @@ export const DEFAULT_COMPLIANCE={version:1,enabled:true,tempPoints:[
 
 async function config(name,defaults){const r=doc(db,'system',name),s=await getDoc(r);if(s.exists())return s.data();await setDoc(r,{...defaults,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});return defaults;}
 export const getCleaningConfig=()=>config(CLEANING_DOC,DEFAULT_CLEANING);
+export async function verifyCleaningConfigOnServer(){const snapshot=await getDocFromServer(doc(db,'system',CLEANING_DOC));if(!snapshot.exists())throw Error('Cleaning settings not found on server.');return snapshot.data();}
 export async function getComplianceConfig(){const saved=await config(COMPLIANCE_DOC,DEFAULT_COMPLIANCE);const old='Read and confirm the current SFBB closing checks before closing the site.';if(Array.isArray(saved.sfbbClosing)&&saved.sfbbClosing.length===1&&saved.sfbbClosing[0]===old)return {...saved,sfbbClosing:[...DEFAULT_COMPLIANCE.sfbbClosing]};return saved;}
 export async function saveCleaningConfig(items,actor){await setDoc(doc(db,'system',CLEANING_DOC),{version:1,effectiveFrom:CLEANING_EFFECTIVE,items,updatedAt:serverTimestamp(),updatedByName:actor?.name||''},{merge:true});}
 export async function saveComplianceConfig(data,actor){

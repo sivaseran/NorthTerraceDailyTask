@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <!-- North Terrace Daily Task V4.0 --><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1A1F2B">
-<title>North Terrace - Manager</title><link rel="manifest" href="/NorthTerraceDailyTask/manifest.json"><link rel="apple-touch-icon" href="/NorthTerraceDailyTask/icons/general-192.png"><link rel="stylesheet" href="css/style.css?v=4.5.17a"></head>
+<title>North Terrace - Manager</title><link rel="manifest" href="/NorthTerraceDailyTask/manifest.json"><link rel="apple-touch-icon" href="/NorthTerraceDailyTask/icons/general-192.png"><link rel="stylesheet" href="css/style.css?v=4.5.18"></head>
 <body class="nt-theme nt-manager-desktop">
 <header class="topbar">
   <div class="brand"><div class="brand-mark">NT</div><div class="brand-text"><div class="brand-kicker">North Terrace</div><h1>Operations</h1><p>Manager Control</p></div></div>
@@ -169,15 +169,7 @@
       <button type="button" id="saveAvailabilityBottom" class="btn">Save Availability</button>
       <button type="button" id="openWeeklyFromRota" class="btn secondary">Open Weekly Schedule Editor</button>
     </div>
-    <section id="ntSundayRotationPanel" class="nt-sunday-rotation card compact-card" hidden aria-label="Sunday Rotation Management">
-      <div class="section-intro"><div><span class="eyebrow">Staff Availability · Sunday</span><h3>Sunday Rotation Management</h3><p class="muted">Control the Sunday shift sequence and select which recurring Sunday tasks use it. This does not change the weekly working-hours grid above.</p></div><span id="ntSundayDirty" class="nt-unsaved-pill" hidden>Unsaved changes</span></div>
-      <div class="nt-rotation-config-grid"><label>New sequence effective Sunday<input id="ntSundayEffective" type="date"></label><label>Shift starts<input id="ntSundayStart" type="time" value="13:30"></label><label>Shift ends<input id="ntSundayEnd" type="time" value="22:00"></label></div>
-      <h4>Staff order</h4><p class="muted">Use ↑ and ↓ to reorder. The order repeats every Sunday; any number of active staff may participate.</p><div id="ntSundayStaffOrder"></div>
-      <div class="nt-rotation-add"><select id="ntSundayAddPerson" aria-label="Add another active staff member"></select><button type="button" class="btn secondary small" id="ntSundayAddButton">+ Add staff</button></div>
-      <h4>Tasks included in automatic Sunday rotation</h4><p class="muted">Tick tasks to include them. Existing manager-assigned Sunday owners are protected by default; the review lets you explicitly approve rotation for selected tasks. Hot Food, Cleaning Rotation and Compliance keep their own assignment rules.</p><div id="ntSundayTasks" class="nt-rotation-task-list"></div>
-      <h4>Upcoming Sundays · preview</h4><div id="ntSundayPreview"></div><p class="muted">Changes take effect only from the selected Sunday. Previously completed tasks and earlier rotation versions remain unchanged.</p>
-      <div class="nt-rotation-footer"><span id="ntSundayStatus" class="muted" role="status"></span><button id="ntSundaySave" type="button" class="btn">Review &amp; Save Sunday Rotation</button></div><div id="ntSundayReview" hidden></div>
-    </section>
+    <p class="muted">Sunday tasks are assigned in the Weekly Editor. For shared Sunday work, assign an active staff/assignee profile named “Rotation”; each person completing work uses their own PIN. Existing saved task records remain unchanged.</p>
     <div class="availability-notes card compact-card">
       <strong>Delivery-only notes from the supplied rota</strong>
       <span>Uday — Monday delivery (~4h)</span>
@@ -600,7 +592,7 @@
 </section>
 
 </main>
-<script type="module" src="js/manager.js?v=4.5.17a"></script>
+<script type="module" src="js/manager.js?v=4.5.18"></script>
 <script>
 // Navigation-only shortcuts. Keep the existing manager controllers and save logic intact.
 document.querySelectorAll('[data-workspace]').forEach(button=>{

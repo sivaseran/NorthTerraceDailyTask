@@ -3,9 +3,9 @@
 import {
   WEEK_DAYS,weekStartISO,addDaysISO,todayISO,dateOnlyMaxISO,isDateOnlyAllowed,dayKey,slotForClock,SLOT_DEFS,slotLabelForDate,
   getWeeklyTemplate,getSetupTasksForDate,getStaffAvailability,getTasksForDate,ensureTasksForDate,
-  getSavedWeekdayAssignmentSnapshots,sundayEveningRotatorForDate,isSundayEveningRotationTime,
+  getSavedWeekdayAssignmentSnapshots,
   ruleForDate,getTaskLifecycleRules,isLifecycleInactive,saveDayTaskEdit,
-  saveBulkDayEdits,saveBulkRecurringEdits,previewRecurringExceptions,previewScheduleExceptions,saveMixedScheduleEdits,getSundayRotationConfig,
+  saveBulkDayEdits,saveBulkRecurringEdits,previewRecurringExceptions,previewScheduleExceptions,saveMixedScheduleEdits,
   saveLifecycleAction,cancelTaskToday,createWeeklyMultiDayTask
 } from './store.js';
 import {getHotFoodConfig} from './hot-food-store.js';
@@ -36,7 +36,7 @@ function reviewRead(promise,label){
 
 
 export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}){
-  let view='day',anchor=weekStartISO(todayISO()),templates=[],weekRows=[],lifecycle=new Map(),selected=new Set(),bulk=false,cleaningConfig=null,complianceConfig=null,hotFoodConfig=null,sundayConfig=null,storedOwners=new Map(),ownerLookupFailed=false;
+  let view='day',anchor=weekStartISO(todayISO()),templates=[],weekRows=[],lifecycle=new Map(),selected=new Set(),bulk=false,cleaningConfig=null,complianceConfig=null,hotFoodConfig=null,storedOwners=new Map(),ownerLookupFailed=false;
   const pending=new Map();
   let weekFilter='',loadSequence=0;
   const dayPane=$('#ntDayWorkspace'),weekPane=$('#ntWeeklyWorkspace');
@@ -56,10 +56,6 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
   // recurring assignee from its saved weekday rule, not from today's rota.
   function projectedOperationsAssignee(rule,date,templateId){
     if(!rule)return 'Not assigned yet';
-    if(isSundayEveningRotationTime(date,rule.sourceTime||'',sundayConfig,templateId)&&!rule.rotationAssignmentOverride){
-      const id=sundayEveningRotatorForDate(date,sundayConfig);
-      return id?staffName(id):'Not assigned yet';
-    }
     if(rule.assigneeId)return staffName(rule.assigneeId);
     const key=String(rule.assigneeKey||'');
     if(key.startsWith('staffId:')){
@@ -107,11 +103,11 @@ export function initUnifiedScheduleWorkspace({getDate,getPeople,refreshDay,user}
     selected.clear();$('#ntBulkReviewPanel').hidden=true;
     try{
       const wrapper=$('#ntWeeklyWorkspace .nt-matrix-wrap'),scrollX=wrapper?.scrollLeft||0,scrollY=wrapper?.scrollTop||0;
-      const [all,rows,cfg,rules,cleanCfg,compCfg,sunCfg]=await Promise.all([
-        getWeeklyTemplate(),Promise.all(WEEK_DAYS.map(d=>getSetupTasksForDate(dateOf(d)))),getHotFoodConfig(),getTaskLifecycleRules(),getCleaningConfig(),getComplianceConfig(),getSundayRotationConfig()
+      const [all,rows,cfg,rules,cleanCfg,compCfg]=await Promise.all([
+        getWeeklyTemplate(),Promise.all(WEEK_DAYS.map(d=>getSetupTasksForDate(dateOf(d)))),getHotFoodConfig(),getTaskLifecycleRules(),getCleaningConfig(),getComplianceConfig()
       ]);
       if(currentLoad!==loadSequence)return;
-      cleaningConfig=cleanCfg;complianceConfig=compCfg;hotFoodConfig=cfg;sundayConfig=sunCfg;
+      cleaningConfig=cleanCfg;complianceConfig=compCfg;hotFoodConfig=cfg;
       templates=all.filter(t=>!(cfg.enabled&&/^Check hot food temperature\s+\d{1,2}:\d{2}$/i.test(t.taskName||'')));
       // Read existing stable ownership (not staff availability) for modules
       // whose occurrences have not been generated yet. This lookup is read-only.
