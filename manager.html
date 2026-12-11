@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <!-- North Terrace Daily Task V4.0 --><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1A1F2B">
-<title>North Terrace - Manager</title><link rel="manifest" href="/NorthTerraceDailyTask/manifest.json"><link rel="apple-touch-icon" href="/NorthTerraceDailyTask/icons/general-192.png"><link rel="stylesheet" href="css/style.css?v=4.5.19"></head>
+<title>North Terrace - Manager</title><link rel="manifest" href="/NorthTerraceDailyTask/manifest.json"><link rel="apple-touch-icon" href="/NorthTerraceDailyTask/icons/general-192.png"><link rel="stylesheet" href="css/style.css?v=4.5.20"></head>
 <body class="nt-theme nt-manager-desktop">
 <header class="topbar">
   <div class="brand"><div class="brand-mark">NT</div><div class="brand-text"><div class="brand-kicker">North Terrace</div><h1>Operations</h1><p>Manager Control</p></div></div>
@@ -415,7 +415,7 @@
    <button type="button" data-nt-report="compExceptions">Compliance Exceptions</button>
    <button type="button" data-nt-report="search">Search Records</button>
   </nav>
-  <div class="nt-report-controls"><button id="ntReportsPrevious" type="button" class="btn secondary small">‹ Previous week</button><label>Week commencing <input id="ntReportsWeek" type="date"></label><button id="ntReportsNext" type="button" class="btn secondary small">Next week ›</button><button id="ntReportsLoad" type="button" class="btn secondary small">Load week</button><button id="ntReportsPrint" type="button" class="btn">Print / Save PDF</button></div>
+  <div class="nt-report-controls"><button id="ntReportsPrevious" type="button" class="btn secondary small">‹ Previous</button><label>Period <select id="ntReportsPeriod"><option value="week">1 week</option><option value="two">2 weeks</option><option value="month">Calendar month</option><option value="custom">Custom</option></select></label><label>From <input id="ntReportsFrom" type="date"></label><label>To <input id="ntReportsTo" type="date"></label><input id="ntReportsWeek" type="hidden"><button id="ntReportsNext" type="button" class="btn secondary small">Next ›</button><button id="ntReportsLoad" type="button" class="btn secondary small">Generate report</button><button id="ntReportsPrint" type="button" class="btn">Print / Save PDF</button></div>
   <p id="ntReportsStatus" class="muted" role="status">Choose a report to load.</p><p id="ntReportsCount" class="muted"></p>
   <div id="ntReportsPreview" class="nt-reports-preview"></div>
   <div id="ntReportSearchPanel" hidden><div class="nt-report-controls"><label>From <input type="date" id="ntSearchFrom"></label><label>To <input type="date" id="ntSearchTo"></label><label>Record type <select id="ntSearchKind"><option value="">All records</option><option value="Hot Food">Hot Food</option><option value="Compliance">Compliance</option></select></label><label>Status <input id="ntSearchStatus" placeholder="Any status"></label><label>Staff <input id="ntSearchStaff" placeholder="Any staff"></label><label>Task / product / ID <input id="ntSearchText" placeholder="Search details"></label><button id="ntSearchGo" type="button" class="btn">Find records</button></div><div id="ntSearchResults" class="nt-search-results"></div></div>

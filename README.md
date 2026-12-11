@@ -30,3 +30,12 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - Old report navigation is hidden; historical records, compatibility code and existing sign-off locks remain unchanged.
 - Staff app is unchanged. Scheduled server-side 23:30 closure remains a separate unimplemented feature.
 - Production Firestore permissions and actual browser PDF layout require live verification.
+
+
+## V4.5.20 Manager Report corrections
+- Flexible 1-week, 2-week, calendar-month or custom report periods (up to 93 days).
+- Compliance combined by check category across all dates, instead of producing separate grids for changed task times.
+- Hot Food sessions numbered per day and holding temperatures associated only with the correct batch.
+- All dates displayed, including no-record and future days; source/reference asterisks never imply measurement.
+- Report-specific PDF print titles include selected date range; Staff App and Firestore records unchanged.
+- Live browser, actual PDF pagination and Firestore permission verification are still required.

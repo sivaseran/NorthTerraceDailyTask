@@ -1,4 +1,4 @@
-const CACHE='north-terrace-general-v4-5-19-manager-weekly-reports-20261211';
+const CACHE='north-terrace-general-v4-5-20-manager-reports-fix-20261211';
 const CACHE_PREFIX='north-terrace-general-';
 const ASSETS=[
   '/NorthTerraceDailyTask/',
