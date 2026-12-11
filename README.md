@@ -49,3 +49,11 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - Hot Food holding readings require a recorded check time, with each reading used at most once per product/session; historical ambiguous readings are not treated as measurements.
 - Report titles reflect nonweekly selected periods and redundant single-week subheadings are removed; printed superscript and staff rows are more compact.
 - Staff App and historical Firestore records unchanged. Live PDF output and database record mapping should be verified in the Manager App.
+
+
+## V4.5.22 candidate (not deployed to main)
+- Pending Daily Safety assignments for current/future dates can reconcile from the weekday availability rota or an explicitly configured `dailySafetyRotationStaffId`, respecting effective dated Compliance overrides.
+- Completed/cancelled tasks, historical dates, date-only manager overrides, changed assignees and shift covers are protected; no backdated reconstruction of the 8 December rotator.
+- Unsubmitted Compliance records continue to display scheduled name/time with * instead of presenting a false completion.
+- Print footnote is moved into the report header to prevent orphan-only pages; exception tables deduplicate matching entries, and unconfirmed waste uses an available system balance as an estimate.
+- All changes are read-only regarding historical completed records. Validation against actual dated rota records and browser print behaviour remains required.

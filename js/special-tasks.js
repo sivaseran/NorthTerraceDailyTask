@@ -91,6 +91,24 @@ export const COMPLIANCE_STANDARD=[
  {key:'sfbb_close',type:'sfbb_close',name:'SFBB Closing Check',effort:5},
  {key:'weekly',type:'weekly',name:'Weekly Safety Check',effort:15}
 ];
+// V4.5.22 — reconcile only eligible, pending Daily Safety occurrences. 
+// Completed, cancelled, explicitly date-overridden and shift-covered records are immutable here.
+async function reconcilePendingDailySafety(date,expected){
+  if(date<todayISO()||!expected.assignedTo)return false;
+  const ref=doc(db,'dailyTasks',`comp_${date}_daily`);
+  return runTransaction(db,async tx=>{
+    const snap=await tx.get(ref);if(!snap.exists())return false;
+    const current=snap.data();
+    if(current.specialType!=='compliance'||current.complianceRuleId!=='daily'||current.status!=='pending'||current.dayOnlyOverride||(current.originalAssignedTo&&current.assignedTo!==current.originalAssignedTo)||current.shiftCoverRuleId||current.shiftCoverScope||current.assignmentLocked)return false;
+    if(current.assignedTo===expected.assignedTo&&current.sourceTime===expected.sourceTime)return false;
+    tx.update(ref,{assignedTo:expected.assignedTo,assignedName:expected.assignedName,
+      originalAssignedTo:expected.assignedTo,originalAssignedName:expected.assignedName,
+      sourceTime:expected.sourceTime,slotId:expected.slotId,
+      assignmentSource:expected.assignmentSource,updatedAt:serverTimestamp()});
+    return true;
+  });
+}
+
 export async function ensureComplianceTasks(date){
   const cfg=await getComplianceConfig();if(cfg.enabled===false)return;
   const day=dayName(date),workers=await dayWorkers(date),starts=[...workers].sort((a,b)=>a.start.localeCompare(b.start));
@@ -118,8 +136,16 @@ export async function ensureComplianceTasks(date){
     const rule=COMPLIANCE_STANDARD.find(r=>r.key===key),owner=await stableComplianceOwner(key,day,worker,computedTime);
     const candidate=cfg.scheduleOverrides?.[key]?.[day]||{};
     const override=String(candidate.effectiveFrom||'0000-01-01')<=date?candidate:{};
-    const assignedTo=override.staffId??owner.id,time=override.time||owner.time,person=names.get(assignedTo)||owner.name;
-    await upsertTask(`comp_${date}_${key}`,{date,specialType:'compliance',complianceType:rule.type,complianceRuleId:key,reportCategory:rule.type==='temperature'?'Temperature Log':rule.type==='daily'?'Daily Safety':rule.type==='weekly'?'Weekly Safety':'SFBB',taskName:cfg.taskNames?.[key]||rule.name,slotId:override.slotId||slotForClock(time,date),sourceTime:time,effortMinutes:Number(override.effortMinutes??cfg.effortMinutes?.[key]??rule.effort),originalAssignedTo:assignedTo,originalAssignedName:person,assignedTo,assignedName:person,photoRequired:false,temperatureRequired:false,recurring:true,checkpoint:'',checklistSnapshot:rule.type==='daily'?[...(cfg.dailyItems||[])]:rule.type==='weekly'?[...(cfg.weeklyItems||[])]:rule.type==='sfbb_open'?[...(cfg.sfbbOpening||[])]:rule.type==='sfbb_close'?[...(cfg.sfbbClosing||[])]:[]});
+    // Daily Safety follows the current weekday rota/rotation candidate unless the Manager
+    // has explicitly specified a dated Compliance override. Other check types retain
+    // their established ownership behaviour for compatibility.
+    const rotaCandidate=key==='daily'&&worker?.u?.id?worker.u.id:null;
+    const configuredRotation=key==='daily'&&cfg.dailySafetyRotationStaffId?cfg.dailySafetyRotationStaffId:null;
+    const autoStaffId=configuredRotation||rotaCandidate||owner.id;
+    const assignedTo=override.staffId??autoStaffId,time=override.time||(key==='daily'&&worker?.start?worker.start:owner.time),person=names.get(assignedTo)||worker?.u?.name||owner.name;
+    const assignmentSource=override.staffId?'compliance_override':configuredRotation?'rotation_placeholder':rotaCandidate?'rota':'legacy';
+    if(key==='daily')await reconcilePendingDailySafety(date,{assignedTo,assignedName:person,sourceTime:time,slotId:override.slotId||slotForClock(time,date),assignmentSource});
+    await upsertTask(`comp_${date}_${key}`,{date,specialType:'compliance',complianceType:rule.type,complianceRuleId:key,reportCategory:rule.type==='temperature'?'Temperature Log':rule.type==='daily'?'Daily Safety':rule.type==='weekly'?'Weekly Safety':'SFBB',taskName:cfg.taskNames?.[key]||rule.name,slotId:override.slotId||slotForClock(time,date),sourceTime:time,effortMinutes:Number(override.effortMinutes??cfg.effortMinutes?.[key]??rule.effort),originalAssignedTo:assignedTo,originalAssignedName:person,assignedTo,assignedName:person,assignmentSource,photoRequired:false,temperatureRequired:false,recurring:true,checkpoint:'',checklistSnapshot:rule.type==='daily'?[...(cfg.dailyItems||[])]:rule.type==='weekly'?[...(cfg.weeklyItems||[])]:rule.type==='sfbb_open'?[...(cfg.sfbbOpening||[])]:rule.type==='sfbb_close'?[...(cfg.sfbbClosing||[])]:[]});
   }
   for(const t of cfg.customTasks||[]){
     if(t.active===false||!(t.days||[]).includes(day)||date<(t.effectiveFrom||'0000-01-01'))continue;

@@ -2863,3 +2863,6 @@ body.nt-manager-desktop .nt-rotation-preview-row{color:#e8f2ff;border-color:#435
 
 /* V4.5.21: keep reference stars and scheduled staff/time readable in PDF and preview */
 .nt-report-reference{white-space:nowrap;display:inline}.nt-report-reference sup{font-size:70%;line-height:1;vertical-align:super}.nt-paper-attribution td{font-weight:600;white-space:normal;overflow-wrap:normal}.nt-paper-attribution td:first-child{font-weight:700}.nt-check-block{break-inside:avoid-page}.nt-paper-legend{break-inside:avoid}
+
+/* V4.5.22 — avoid orphaned report legend */
+.nt-paper-header .nt-paper-legend{font-size:9px;line-height:1.25;text-align:left;margin:7px 0 9px;break-after:avoid}.nt-paper-header{break-after:avoid}.nt-report-reference{white-space:nowrap}.nt-hot-session h3{break-after:avoid}
