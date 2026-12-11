@@ -66,3 +66,12 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - The manager receives the count of updated assignments. Failed synchronisation is reported separately from a successfully saved availability table.
 - Historical 8 December 2026 still requires a dated, audited correction; it is not silently backfilled from today's weekly availability.
 - Browser PDF pagination and live Firestore permissions remain to be checked after release.
+
+
+## V4.5.23 — Morning-rota assignment correction
+- Daily Safety uses the **second distinct** active employee starting a shift **before midday**; if only one morning employee starts, they receive Daily Safety too.
+- Monday–Friday Initial Cooking uses the **first** active employee starting a shift **before midday** from Staff Availability. The configured cooking task time (06:00 unless changed) is preserved even when that employee begins earlier.
+- The old Initial Cooking saved weekday owner no longer determines automatically generated assignments; neither an afternoon-only employee nor an arbitrary workload fallback is selected when no morning starter is known.
+- Manager Staff Availability Save recalculates eligible pending Compliance and Initial Cooking assignments within 90 days; explicit per-day assignments, completed/cancelled tasks and covered tasks are protected.
+- Historical records are untouched. Future reports read saved assignments, preserving actual completion records.
+- Live browser/Firestore reconciliation still requires confirmation following GitHub Pages publishing.

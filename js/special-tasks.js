@@ -113,9 +113,9 @@ export async function ensureComplianceTasks(date){
   const cfg=await getComplianceConfig();if(cfg.enabled===false)return;
   const day=dayName(date),workers=await dayWorkers(date),starts=[...workers].sort((a,b)=>a.start.localeCompare(b.start));
   const opening=starts[0],closing=[...workers].sort((a,b)=>b.end.localeCompare(a.end))[0];
-  const firstByStaff=[];for(const row of starts)if(!firstByStaff.some(x=>x.u.id===row.u.id))firstByStaff.push(row);
-  let second=firstByStaff[1]||firstByStaff[0];
-  if(day==='Sun'){const x=starts.find(r=>r.u.id===cfg.sundayDailyStaffId);if(x)second=x;}
+  const morning=starts.filter(r=>Number(r.start.slice(0,2))<12);
+  const firstByStaff=[];for(const row of morning)if(!firstByStaff.some(x=>x.u.id===row.u.id))firstByStaff.push(row);
+  const second=firstByStaff[1]||firstByStaff[0];
   const users=await getUsers(),names=new Map(users.map(x=>[x.id,x.name||x.id]));
   const settings=[
     ['temp_am',opening,opening?.start||'06:00'],
@@ -139,10 +139,9 @@ export async function ensureComplianceTasks(date){
     // Rota-driven Compliance checks use the currently available staff and shift times.
     // The fixed weekly check retains its configured weekday owner.
     const rotaCandidate=key!=='weekly'&&worker?.u?.id?worker.u.id:null;
-    const configuredRotation=key==='daily'&&cfg.dailySafetyRotationStaffId?cfg.dailySafetyRotationStaffId:null;
-    const autoStaffId=configuredRotation||rotaCandidate||owner.id;
+    const autoStaffId=rotaCandidate||((key==='daily')?'':owner.id);
     const assignedTo=override.staffId??autoStaffId,time=override.time||(key!=='weekly'&&worker?.u?.id?computedTime:owner.time),person=names.get(assignedTo)||worker?.u?.name||owner.name;
-    const assignmentSource=override.staffId?'compliance_override':configuredRotation?'rotation_placeholder':rotaCandidate?'rota':'legacy';
+    const assignmentSource=override.staffId?'compliance_override':rotaCandidate?'morning_rota':'legacy';
     if(key!=='weekly')await reconcilePendingCompliance(date,key,{assignedTo,assignedName:person,sourceTime:time,slotId:override.slotId||slotForClock(time,date),assignmentSource});
     await upsertTask(`comp_${date}_${key}`,{date,specialType:'compliance',complianceType:rule.type,complianceRuleId:key,reportCategory:rule.type==='temperature'?'Temperature Log':rule.type==='daily'?'Daily Safety':rule.type==='weekly'?'Weekly Safety':'SFBB',taskName:cfg.taskNames?.[key]||rule.name,slotId:override.slotId||slotForClock(time,date),sourceTime:time,effortMinutes:Number(override.effortMinutes??cfg.effortMinutes?.[key]??rule.effort),originalAssignedTo:assignedTo,originalAssignedName:person,assignedTo,assignedName:person,assignmentSource,photoRequired:false,temperatureRequired:false,recurring:true,checkpoint:'',checklistSnapshot:rule.type==='daily'?[...(cfg.dailyItems||[])]:rule.type==='weekly'?[...(cfg.weeklyItems||[])]:rule.type==='sfbb_open'?[...(cfg.sfbbOpening||[])]:rule.type==='sfbb_close'?[...(cfg.sfbbClosing||[])]:[]});
   }
@@ -213,12 +212,11 @@ export async function syncPendingComplianceWithAvailability(week){
     workers.sort((a,b)=>a.start.localeCompare(b.start));
     const unique=[];for(const row of workers)if(!unique.some(v=>v.u.id===row.u.id))unique.push(row);
     const first=workers[0],last=[...workers].sort((a,b)=>b.end.localeCompare(a.end))[0];
-    let chosen=key==='daily'?(unique[1]||unique[0]):['temp_pm','sfbb_close'].includes(key)?last:first;
-    if(key==='daily'&&day==='Sun')chosen=workers.find(r=>r.u.id===cfg.sundayDailyStaffId)||chosen;
+    const morning=unique.filter(r=>Number(r.start.slice(0,2))<12);
+    const chosen=key==='daily'?(morning[1]||morning[0]):['temp_pm','sfbb_close'].includes(key)?last:first;
     const candidate=cfg.scheduleOverrides?.[key]?.[day]||{};
     const override=String(candidate.effectiveFrom||'0000-01-01')<=t.date?candidate:{};
-    const rotation=key==='daily'?cfg.dailySafetyRotationStaffId:null;
-    const staffId=override.staffId??rotation??chosen?.u.id;
+    const staffId=override.staffId??chosen?.u.id;
     if(!staffId){skipped++;continue}
     const computed=chosen?(key==='temp_pm'?minusMinutes(chosen.end,30):key==='sfbb_close'?minusMinutes(chosen.end,20):chosen.start):null;
     const time=override.time||(chosen?computed:t.sourceTime)||t.sourceTime||'08:00';
@@ -226,7 +224,7 @@ export async function syncPendingComplianceWithAvailability(week){
     const changedRow=await reconcilePendingCompliance(t.date,key,{
       assignedTo:staffId,assignedName:person,sourceTime:time,
       slotId:override.slotId||slotForClock(time,t.date),
-      assignmentSource:override.staffId?'compliance_override':rotation?'rotation_placeholder':'rota'
+      assignmentSource:override.staffId?'compliance_override':'morning_rota'
     });
     if(changedRow)changed++;
   }

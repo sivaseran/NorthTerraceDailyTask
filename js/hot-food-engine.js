@@ -44,6 +44,41 @@ async function chooseAssignee(date,time){
   const scored=pool.map(p=>({p,load:tasks.filter(x=>x.slotId===slot&&x.assignedTo===p.id&&x.status!=='cancelled').reduce((a,x)=>a+(Number(x.effortMinutes)||0),0)})).sort((a,b)=>a.load-b.load||String(a.p.id).localeCompare(String(b.p.id)));
   return scored[0]?.p||null;
 }
+// First distinct active morning starter, independent of workload and old weekday owners.
+function firstMorningStarter(date,week,users){
+ const day=dayLower(date),candidates=[];
+ for(const person of users.filter(u=>u.active!==false&&(u.role==='staff'||u.role==='assignee')))
+  for(const shift of parseShift(week?.[person.id]?.[day]||''))if(shift.a<720)candidates.push({person,start:shift.a});
+ candidates.sort((a,b)=>a.start-b.start||String(a.person.id).localeCompare(String(b.person.id)));
+ return candidates[0]?.person||null;
+}
+async function reconcileInitialCookingAssignment(date,person){
+ if(date<isoDate(new Date())||!person?.id)return false;
+ const ref=doc(db,'dailyTasks',`hf_${date}_initial`);
+ return runTransaction(db,async tx=>{
+  const snap=await tx.get(ref);if(!snap.exists())return false;
+  const t=snap.data();
+  if(t.hotFoodType!=='cooking_initial'||t.status!=='pending'||t.dayOnlyOverride||t.assignmentLocked||
+     t.shiftCoverRuleId||t.shiftCoverScope||(t.originalAssignedTo&&t.originalAssignedTo!==t.assignedTo)||
+     (t.assignmentSource==='manager_override'))return false;
+  if(t.assignedTo===person.id&&t.assignedName===person.name)return false;
+  tx.update(ref,{assignedTo:person.id,assignedName:person.name||'Unassigned',
+   originalAssignedTo:person.id,originalAssignedName:person.name||'Unassigned',assignmentSource:'morning_rota',updatedAt:serverTimestamp()});
+  return true;
+ });
+}
+export async function syncPendingInitialCookingWithAvailability(week){
+ const cfg=await getHotFoodConfig();if(!cfg.enabled)return {changed:0,skipped:0};
+ const [users,rows]=await Promise.all([getUsers(),getDocs(query(collection(db,'dailyTasks'),where('date','>=',isoDate(new Date())),where('date','<=',isoDate(new Date(Date.now()+90*86400000)))))]);
+ let changed=0,skipped=0;
+ for(const snap of rows.docs){const t=snap.data();if(t.hotFoodType!=='cooking_initial'||t.date<isoDate(new Date()))continue;
+  const dow=new Date(t.date+'T12:00:00').getDay();if(dow===0||dow===6)continue;
+  const first=firstMorningStarter(t.date,week,users);
+  if(!first){skipped++;continue}
+  if(await reconcileInitialCookingAssignment(t.date,first))changed++;
+ }
+ return {changed,skipped};
+}
 async function upsertHFTask(id,data){
   const ref=doc(db,'dailyTasks',id), snap=await getDoc(ref);
   if(snap.exists()) return {id,...snap.data()};
@@ -111,13 +146,11 @@ export async function ensureHotFoodDay(date){
     return;
   }
   const s=hotFoodSchedule(date),clock=cfg.initialCookingTime||s.initial;
-  const day=dayKey(date),explicit=cfg.initialCookingStaffByDay?.[day]||'';
-  const ownerDoc=doc(db,'system','hotFoodCookingAssignee_'+day);
-  const prior=await getDoc(ownerDoc);
-  const chosen=explicit?{id:explicit,name:(await getUsers()).find(u=>u.id===explicit)?.name||'Unassigned'}:
-    prior.exists()?{id:prior.data().staffId||'',name:prior.data().staffName||'Unassigned'}:await chooseAssignee(date,clock);
-  if(!prior.exists()&&chosen?.id)await runTransaction(db,async tx=>{const s=await tx.get(ownerDoc);if(!s.exists())tx.set(ownerDoc,{staffId:chosen.id,staffName:chosen.name||'Unassigned',firstScheduledOn:date,createdAt:serverTimestamp()});});
-  await upsertHFTask(`hf_${date}_initial`,{date,taskName:'Initial Cooking',hotFoodType:'cooking_initial',sourceTime:clock,checkpoint:clock,slotId:slotForClock(clock,date),effortMinutes:Number(cfg.initialCookingEffortMinutes||15),assignedTo:chosen?.id||'',assignedName:chosen?.name||'Unassigned'});
+  const [availability,users]=await Promise.all([getStaffAvailability(),getUsers()]);
+  const chosen=firstMorningStarter(date,availability?.week||{},users);
+  // No fallback to an old fixed weekday owner: an unknown rota is not permission to guess.
+  await upsertHFTask(`hf_${date}_initial`,{date,taskName:'Initial Cooking',hotFoodType:'cooking_initial',sourceTime:clock,checkpoint:clock,slotId:slotForClock(clock,date),effortMinutes:Number(cfg.initialCookingEffortMinutes||15),assignedTo:chosen?.id||'',assignedName:chosen?.name||'Unassigned',originalAssignedTo:chosen?.id||'',originalAssignedName:chosen?.name||'Unassigned',assignmentSource:'morning_rota'});
+  if(chosen)await reconcileInitialCookingAssignment(date,chosen);
   // V4.3: top-ups are staff-initiated with the always-available Start Cooking button.
   // Retire only the old incomplete automatic prompt. Never rewrite completed records.
   const oldTopUp=doc(db,'dailyTasks',`hf_${date}_second`);

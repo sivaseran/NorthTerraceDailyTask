@@ -10,7 +10,7 @@ import {
 import {ensureFinalV36Schedule} from './final-config.js';
 import {initReports} from './reports.js';
 import {initHotFoodManager} from './hot-food-manager.js';
-import {ensureHotFoodDay} from './hot-food-engine.js';
+import {ensureHotFoodDay,syncPendingInitialCookingWithAvailability} from './hot-food-engine.js';
 import {initSpecialManager} from './special-manager.js';
 import {ensureSpecialTasksForDate,ensureSafeUpgrades,syncPendingComplianceWithAvailability} from './special-tasks.js';
 import {reportCategoryForTask} from './task-category.js';
@@ -890,8 +890,13 @@ $('#saveAvailability').onclick=async()=>{
     staffAvailability=next;
     let syncText='';
     try{
-      const result=await syncPendingComplianceWithAvailability(next);
-      syncText=` Updated ${result.changed} pending Compliance assignment(s) for the next 90 days.`;
+      const [compliance,hotFood]=await Promise.allSettled([
+        syncPendingComplianceWithAvailability(next),syncPendingInitialCookingWithAvailability(next)
+      ]);
+      const complianceCount=compliance.status==='fulfilled'?compliance.value.changed:0;
+      const cookingCount=hotFood.status==='fulfilled'?hotFood.value.changed:0;
+      syncText=` Updated ${complianceCount} pending Compliance and ${cookingCount} Initial Cooking assignment(s).`;
+      if(compliance.status==='rejected'||hotFood.status==='rejected')syncText+=' Some assignments need retry; see console.';
     }catch(syncError){
       console.error('Daily Safety sync failed after availability was saved',syncError);
       syncText=' Daily Safety sync needs retry.';
