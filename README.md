@@ -20,3 +20,13 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - Check existing future Sunday task snapshots before treating the manual assignment migration as complete.
 - Static checks do not establish live Firestore availability or permission correctness.
 - Do not commit passwords, credential values, staff PIN values, secrets, or private operational configuration in documentation.
+
+
+## V4.5.19 — Manager Reports
+- Manager-only four weekly reports: Hot Food, Compliance, Hot Food Exceptions, and Compliance Exceptions.
+- Monday–Sunday navigation; A4 landscape print/save PDF with overflow pagination.
+- Search past records by date, staff, task/product, record type, status and record ID (up to 93 days per search).
+- Reports are read-only views of existing Firestore records. A small * indicates reference thresholds or system calculations rather than actual staff observations.
+- Old report navigation is hidden; historical records, compatibility code and existing sign-off locks remain unchanged.
+- Staff app is unchanged. Scheduled server-side 23:30 closure remains a separate unimplemented feature.
+- Production Firestore permissions and actual browser PDF layout require live verification.
