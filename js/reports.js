@@ -2,7 +2,7 @@ import {getTasksInRange,todayISO} from './store.js';
 import {getHotFoodComplianceData,getHotFoodConfig,mondayOf,sundayOf} from './hot-food-store.js';
 import {getComplianceRecords,getComplianceConfig} from './special-tasks.js';
 import {escapeHtml as esc,showToast} from './ui.js';
-// V4.5.19 — Manager-only, read-only weekly reports. Starred values are NOT measurements.
+// V4.5.21 — Manager-only, read-only weekly reports. Starred values are NOT measurements.
 const key=v=>String(v??'').toLowerCase().trim();
 const has=v=>v!==undefined&&v!==null&&v!=='';
 const s=v=>esc(String(v??''));
@@ -11,13 +11,18 @@ const datePlus=(v,n)=>{const d=new Date(v+'T12:00:00Z');d.setUTCDate(d.getUTCDat
 const weekDays=a=>Array.from({length:7},(_,i)=>datePlus(a,i));
 const dispDate=v=>new Date(v+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',weekday:'short'});
 const actualStaff=r=>r?.completedByName||r?.performedByName||r?.createdByName||'—';
-const assigned=r=>r?.assignedName||r?.originalAssignedName||'—';
-const legend='* Configured reference value or system-derived estimate, not an actual measurement, staff check or confirmed disposal. See the corresponding Exception Report.';
+const assigned=r=>r?.assignedName||r?.originalAssignedName||r?.assignedTo||'—';
+const legend='* Reference value, estimate or scheduled staff/time — not evidence that a measurement, check or disposal occurred. See the corresponding Exception Report.';
 function table(headers,body,empty='No records'){return `<div class="nt-paper-scroll"><table class="nt-paper-table"><thead><tr>${headers.map(x=>`<th>${s(x)}</th>`).join('')}</tr></thead><tbody>${body||`<tr><td colspan="${headers.length}">${s(empty)}</td></tr>`}</tbody></table></div>`}
 function paper(title,start,end,body){return `<article class="nt-report-paper"><header class="nt-paper-header"><strong>NORTH TERRACE SERVICE STATION · COUNTRYCHOICE</strong><h2>${s(title)}</h2><div>${s(start)} to ${s(end)}</div></header>${body}<footer class="nt-paper-legend">${legend}</footer></article>`}
 function issuesTable(rows){return table(['Date','Issue','Check / Product','Staff','Details'],rows.sort((a,b)=>a.date.localeCompare(b.date)).map(r=>`<tr><td>${s(r.date)}</td><td>${s(r.type)}</td><td>${s(r.name)}</td><td>${s(r.staff)}</td><td>${s(r.detail)}</td></tr>`).join(''),'No exceptions found in the saved records')}
 const plusDays=(iso,n)=>datePlus(iso,n);
 const dateDays=(start,end)=>{const a=[];for(let day=start;day<=end&&a.length<100;day=plusDays(day,1))a.push(day);return a};
+const londonNow=()=>{const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());const x=Object.fromEntries(p.filter(v=>v.type!=='literal').map(v=>[v.type,v.value]));return {date:x.year+'-'+x.month+'-'+x.day,minutes:Number(x.hour)*60+Number(x.minute)}};
+const taskTime=t=>String(t?.sourceTime||t?.scheduledTime||t?.time||t?.checkpointTime||'').match(/\d{1,2}:\d{2}/)?.[0]||'—';
+const scheduledStaff=t=>star(assigned(t)+' · '+taskTime(t));
+const notDue=t=>{const now=londonNow();return t.date>now.date||(t.date===now.date&&clockMinutes(taskTime(t))!==null&&clockMinutes(taskTime(t))>now.minutes)};
+const distinctIssues=rows=>[...new Map(rows.map(r=>[r.date+'|'+r.type+'|'+r.name+'|'+r.detail,r])).values()];
 const printClock=(record,task)=>{const time=record?.completedAt||task?.completedAt;if(time?.toDate)return time.toDate().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'});if(time instanceof Date)return time.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'});return '—'};
 const clockMinutes=value=>{const match=String(value||'').match(/^(\d{1,2}):(\d\d)/);return match?Number(match[1])*60+Number(match[2]):null};
 const checkGroup=(task,record)=>{const type=task?.complianceType||record?.type||'custom';if(type==='temperature')return /pm/i.test(task?.complianceRuleId||task?.taskName||record?.taskName||'')?'temperature_pm':'temperature_am';if(type==='custom')return `custom|${task?.complianceRuleId||task?.taskName||record?.taskName||'Other'}`;return type};
@@ -35,38 +40,38 @@ function complianceWeek(records,tasks,cfg,start,end){
   const title=({temperature_am:'AM Temperature Check',temperature_pm:'PM Temperature Check',daily:'Daily Safety Check',weekly:'Weekly Safety Check',sfbb_open:'SFBB Opening Check',sfbb_close:'SFBB Closing Check'})[kind]||entries[0].task.taskName||'Custom Compliance';
   const byDate=new Map();
   for(const item of entries){if(!byDate.has(item.task.date))byDate.set(item.task.date,[]);byDate.get(item.task.date).push(item)}
-  const cols=fn=>days.map(date=>{const events=byDate.get(date)||[];if(date>today)return '<td>·</td>';if(!events.length)return '<td>·</td>';const values=[...new Set(events.map(fn))];return `<td>${values.join('<br>')}</td>`}).join('');
+  const cols=fn=>days.map(date=>{const events=byDate.get(date)||[];if(date>today)return '<td>·</td>';if(!events.length)return '<td>·</td>';const values=[...new Set(events.map(item=>!item.record&&notDue(item.task)?'·':fn(item)))];return `<td>${values.join('<br>')}</td>`}).join('');
   let body='';
   if(kind.startsWith('temperature')){
    const points=new Map((cfg.tempPoints||[]).map(p=>[p.id,p]));
    for(const {record} of entries)for(const temp of record?.result?.temperatures||[])if(!points.has(temp.id))points.set(temp.id,{id:temp.id,name:temp.id});
    for(const [id,p] of points){
-    body+=`<tr><td>${s(p.name||id)} (°C)</td>${cols(({task,record})=>{const measured=(record?.result?.temperatures||[]).find(v=>v.id===id);if(!measured||!has(measured.reading)){issues.push({date:task.date,type:'Temperature not recorded',name:title,staff:assigned(task),detail:p.name||id});return star(has(p.limit)?p.limit:'NR')}if(measured.outOfRange)issues.push({date:task.date,type:'Out-of-range temperature',name:title,staff:actualStaff(record),detail:`${p.name||id}: ${measured.reading}°C, recheck ${has(measured.recheck)?measured.recheck:'not recorded'}`});return `${s(measured.reading)}${has(measured.recheck)?' / '+s(measured.recheck):''}`})}</tr>`;
+    body+=`<tr><td>${s(p.name||id)} (°C)</td>${cols(({task,record})=>{const measured=(record?.result?.temperatures||[]).find(v=>v.id===id);if(!measured||!has(measured.reading)){if(record)issues.push({date:task.date,type:'Temperature not recorded',name:title,staff:assigned(task),detail:p.name||id});return star(has(p.limit)?p.limit:'NR')}if(measured.outOfRange)issues.push({date:task.date,type:'Out-of-range temperature',name:title,staff:actualStaff(record),detail:`${p.name||id}: ${measured.reading}°C, recheck ${has(measured.recheck)?measured.recheck:'not recorded'}`});return `${s(measured.reading)}${has(measured.recheck)?' / '+s(measured.recheck):''}`})}</tr>`;
    }
   }else{
    const configured=kind==='daily'?cfg.dailyItems:kind==='weekly'?cfg.weeklyItems:kind==='sfbb_open'?cfg.sfbbOpening:kind==='sfbb_close'?cfg.sfbbClosing:[];
    const labels=[...(configured||[])];
    for(const {task,record} of entries){for(const val of task.checklistSnapshot||[])if(!labels.includes(val))labels.push(val);for(const val of record?.result?.checks||[])if(val.item&&!labels.includes(val.item))labels.push(val.item)}
    if(!labels.length)labels.push('Overall result');
-   for(const label of labels)body+=`<tr><td>${s(label)}</td>${cols(({task,record})=>{const answer=(record?.result?.checks||[]).find(v=>v.item===label);if(!answer){if(label==='Overall result'&&record?.result?.overall)return s(record.result.overall==='ok'?'OK':record.result.overall);issues.push({date:task.date,type:'Checklist not recorded',name:title,staff:assigned(task),detail:label});return star('OK')}if(answer.status==='issue')issues.push({date:task.date,type:'Checklist issue',name:title,staff:actualStaff(record),detail:label});return s(answer.status==='ok'?'OK':answer.status==='issue'?'Issue':answer.status)})}</tr>`;
+   for(const label of labels)body+=`<tr><td>${s(label)}</td>${cols(({task,record})=>{const answer=(record?.result?.checks||[]).find(v=>v.item===label);if(!answer){if(label==='Overall result'&&record?.result?.overall)return s(record.result.overall==='ok'?'OK':record.result.overall);if(record)issues.push({date:task.date,type:'Checklist not recorded',name:title,staff:assigned(task),detail:label});return star('OK')}if(answer.status==='issue')issues.push({date:task.date,type:'Checklist issue',name:title,staff:actualStaff(record),detail:label});return s(answer.status==='ok'?'OK':answer.status==='issue'?'Issue':answer.status)})}</tr>`;
   }
-  body+=`<tr class="nt-paper-attribution"><td>Recorded by / time</td>${cols(({task,record})=>record?`${s(actualStaff(record))} · ${s(printClock(record,task))}`:star('—'))}</tr>`;
-  for(const {task,record} of entries)if(!record&&task.date<=today)issues.push({date:task.date,type:'Check not submitted',name:title,staff:assigned(task),detail:`Scheduled ${task.sourceTime||'—'} · ${task.status||'pending'}`});
+  body+=`<tr class="nt-paper-attribution"><td>Recorded by / time</td>${cols(({task,record})=>record?`${s(actualStaff(record))} · ${s(printClock(record,task))}`:scheduledStaff(task))}</tr>`;
+  for(const {task,record} of entries)if(!record&&!notDue(task))issues.push({date:task.date,type:'Check not submitted',name:title,staff:assigned(task),detail:`Scheduled ${taskTime(task)} · ${task.status||'pending'}`});
   output+=`<section class="nt-check-block"><h3>${s(title)}</h3>${table(['Check',...days.map(dispDate)],body)}</section>`;
  }
- return {html:output||'<p>No compliance records found in this period.</p>',issues};
+ return {html:output||'<p>No compliance records found in this period.</p>',issues:distinctIssues(issues)};
 }
 function complianceReport(records,tasks,cfg,start,end){
  const output=[],issues=[];
  for(let begin=start;begin<=end;begin=datePlus(begin,7)){
   const finish=datePlus(begin,6)>end?end:datePlus(begin,6);
   const block=complianceWeek(records.filter(r=>r.date>=begin&&r.date<=finish),tasks.filter(t=>t.date>=begin&&t.date<=finish),cfg,begin,finish);
-  output.push(`<section class="nt-report-period"><h3>${s(begin)} to ${s(finish)}</h3>${block.html}</section>`);issues.push(...block.issues);
+  output.push(`<section class="nt-report-period">${start===begin&&end===finish?'':`<h3>${s(begin)} to ${s(finish)}</h3>`}${block.html}</section>`);issues.push(...block.issues);
  }
- return {html:output.join(''),issues};
+ return {html:output.join(''),issues:distinctIssues(issues)};
 }
 function hotReport(data,cfg,start,end){
- const issues=[],html=[],holdLimit=Number(cfg.holdingPassC||63),coreLimit=Number(cfg.corePassC||75),today=todayISO();
+ const issues=[],html=[],holdLimit=Number(cfg.holdingPassC||63),coreLimit=Number(cfg.corePassC||75),today=londonNow().date;
  for(const date of dateDays(start,end)){
   if(date>today){html.push(`<p class="nt-no-cook-day"><b>${s(dispDate(date))}</b> — Not yet due.</p>`);continue}
   const batches=data.batches.filter(b=>b.date===date).sort((a,b)=>String(a.timeOutOven||'').localeCompare(String(b.timeOutOven||'')));
@@ -80,10 +85,12 @@ function hotReport(data,cfg,start,end){
    number++;const first=products[0],out=clockMinutes(first.timeOutOven);
    const body=products.map(batch=>{
     const productSessions=[...grouped.values()].filter(rows=>rows.some(b=>b.productId===batch.productId)).length;
-    const matched=checks.filter(c=>c.hotFoodSessionId===session||(!c.hotFoodSessionId&&productSessions===1)).flatMap(c=>(c.readings||[]).filter(r=>r.productId===batch.productId).map(r=>({c,r})));
+    const matched=checks.filter(c=>c.hotFoodSessionId===session||(!c.hotFoodSessionId&&productSessions===1)).flatMap(c=>(c.readings||[]).filter(r=>r.productId===batch.productId).map(r=>({c,r}))).sort((a,b)=>String(a.c.actualReadingTime||'').localeCompare(String(b.c.actualReadingTime||'')));
+    const usedCheckIds=new Set();
     const hours=[1,2,3,4].map(hour=>{
      const target=out===null?null:out+hour*60;
-     const hit=target===null?null:matched.find(({c})=>{const time=clockMinutes(c.actualReadingTime||c.scheduledTimes?.[0]);return time!==null&&Math.abs(time-target)<=30});
+     const hit=target===null?null:matched.find(({c})=>{const time=clockMinutes(c.actualReadingTime);return !usedCheckIds.has(c.id)&&time!==null&&Math.abs(time-target)<=30});
+     if(hit)usedCheckIds.add(hit.c.id);
      if(!hit||!has(hit.r.temperatureC)){issues.push({date,type:'Holding reading not recorded',name:batch.productName||'',staff:batch.createdByName||'—',detail:`Session ${number}, hour ${hour}`});return star(holdLimit+'°C')}
      const temp=Number(hit.r.temperatureC);if(temp<holdLimit)issues.push({date,type:'Low holding temperature',name:batch.productName||'',staff:hit.c.performedByName||'—',detail:`${temp}°C, hour ${hour}`});return s(temp)+'°C';
     });
@@ -99,8 +106,8 @@ function hotReport(data,cfg,start,end){
   }
   if(noCook.length){if(batches.length)issues.push({date,type:'Cooking and no-cooking records coexist',name:'Initial cooking',staff:noCook.map(actualStaff).join(', '),detail:'Check whether no-cooking applies to a separate scheduled session.'});html.push(`<p class="nt-no-cook-day"><b>${s(dispDate(date))}</b> — No-cooking response recorded${batches.length?' (separate task; see exceptions)':''}: ${s(noCook.map(t=>t.noCookingReason||'reason not recorded').join('; '))} · ${s(noCook.map(actualStaff).join(', '))}</p>`)}
  }
- for(const task of data.tasks.filter(t=>t.date<=today&&t.status!=='completed'&&t.status!=='cancelled'))issues.push({date:task.date,type:'Task not completed',name:task.taskName||task.hotFoodType||'',staff:assigned(task),detail:`${task.sourceTime||'—'} · ${task.status||'pending'}`});
- return {html:html.join('')||'<p>No hot-food activity recorded during this period.</p>',issues};
+ for(const task of data.tasks.filter(t=>!notDue(t)&&t.status!=='completed'&&t.status!=='cancelled'))issues.push({date:task.date,type:'Task not completed',name:task.taskName||task.hotFoodType||'',staff:assigned(task),detail:`${taskTime(task)} · ${task.status||'pending'}`});
+ return {html:html.join('')||'<p>No hot-food activity recorded during this period.</p>',issues:distinctIssues(issues)};
 }
 function findRows(data,records,tasks){
  const rows=[];
@@ -131,11 +138,11 @@ const first=mondayOf(todayISO());$('#ntReportsWeek').value=first;$('#ntReportsFr
  }
  $('#ntReportsPeriod').onchange=()=>{rangePreset($('#ntReportsPeriod').value);load()};
  for(const id of ['#ntReportsFrom','#ntReportsTo'])$(id).onchange=()=>{$('#ntReportsPeriod').value='custom'};
- function render(){if(!last||tab==='search')return;const spec={
-  hot:['Hot Food Weekly Production & Temperature Control',last.h.html],
-  comp:['Weekly Compliance Record',last.c.html],
-  hotExceptions:['Hot Food Weekly Exception Report',issuesTable(last.h.issues)],
-  compExceptions:['Compliance Weekly Exception Report',issuesTable(last.c.issues)]
+ function render(){if(!last||tab==='search')return;const weekly=dateDays(last.start,last.end).length===7;const spec={
+  hot:[weekly?'Hot Food Weekly Production & Temperature Control':'Hot Food Production & Temperature Control',last.h.html],
+  comp:[weekly?'Weekly Compliance Record':'Compliance Record',last.c.html],
+  hotExceptions:[weekly?'Hot Food Weekly Exception Report':'Hot Food Exception Report',issuesTable(last.h.issues)],
+  compExceptions:[weekly?'Compliance Weekly Exception Report':'Compliance Exception Report',issuesTable(last.c.issues)]
  }[tab];if(!spec)return;$('#ntReportsPreview').innerHTML=paper(spec[0],last.start,last.end,spec[1]);$('#ntReportsCount').textContent=`${last.data.batches.length} cooking records · ${last.records.length} compliance records · ${last.h.issues.length+last.c.issues.length} exceptions`}
 async function load(){
   const {start,end}=dates();if(!start||!end||start>end){showToast('Select a valid report period.','warning');return}
@@ -159,8 +166,8 @@ $('#ntReportsPrevious').onclick=()=>changePeriod(-1);
   if(!last||tab==='search'){showToast('Generate a report first.','warning');return}
   const filename=`NorthTerrace_${reportNames[tab]}_${last.start}_to_${last.end}`,popup=window.open('','_blank');
   if(!popup){showToast('Allow pop-ups to print or save PDF.','warning');return}
-  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${s(filename)}</title><style>@page{size:A4 landscape;margin:9mm}body{font:9px Arial;color:#111;margin:0}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #888;padding:3px;vertical-align:top;overflow-wrap:anywhere}th{background:#eee}.nt-paper-header{text-align:center;margin-bottom:10px}.nt-paper-header h2{font-size:16px}.nt-check-block,.nt-hot-session{break-inside:avoid;margin-bottom:8px}.nt-paper-group{font-weight:bold;background:#eee}.nt-paper-attribution{font-size:8px;background:#f8f8f8}.nt-paper-legend{font-size:8px;margin-top:10px}.nt-report-reference{white-space:nowrap;display:inline-block}.nt-report-reference sup{font-size:7px;line-height:0;vertical-align:super}.nt-paper-attribution td{white-space:nowrap}.nt-report-period h3{font-size:12px;margin:6px 0}.nt-no-cook-day{font-size:10px}</style></head><body>${$('#ntReportsPreview').innerHTML}</body></html>`);
-  popup.document.close();popup.onload=()=>popup.print();
+  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${s(filename)}</title><style>@page{size:A4 landscape;margin:9mm}body{font:9px Arial;color:#111;margin:0}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #888;padding:3px;vertical-align:top;overflow-wrap:anywhere}th{background:#eee}.nt-paper-header{text-align:center;margin-bottom:10px}.nt-paper-header h2{font-size:16px}.nt-check-block,.nt-hot-session{break-inside:avoid;margin-bottom:8px}.nt-paper-group{font-weight:bold;background:#eee}.nt-paper-attribution{font-size:8px;background:#f8f8f8}.nt-paper-legend{font-size:8px;margin-top:10px}.nt-report-reference{white-space:nowrap;display:inline}.nt-report-reference sup{font-size:7px;line-height:1;vertical-align:super}.nt-paper-attribution td{white-space:normal;font-weight:600}.nt-report-period h3{font-size:12px;margin:6px 0}.nt-no-cook-day{font-size:10px}</style></head><body>${$('#ntReportsPreview').innerHTML}</body></html>`);
+  popup.document.close();popup.onload=()=>{popup.document.title=filename;popup.print()};
  };
  $('#ntSearchGo').onclick=search;['#ntSearchText','#ntSearchStaff','#ntSearchKind','#ntSearchStatus'].forEach(q=>$(q).addEventListener('input',()=>{if(searchRows.length)filterSearch()}));
  document.querySelector('button[data-section="reports"]')?.addEventListener('click',()=>{if(!last)load()});

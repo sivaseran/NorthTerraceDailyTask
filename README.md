@@ -39,3 +39,13 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - All dates displayed, including no-record and future days; source/reference asterisks never imply measurement.
 - Report-specific PDF print titles include selected date range; Staff App and Firestore records unchanged.
 - Live browser, actual PDF pagination and Firestore permission verification are still required.
+
+
+## V4.5.21 Manager reporting corrections
+- For an unsubmitted Compliance task, the report shows the effective assigned staff name and scheduled time with a superscript star, not a fictitious completer.
+- Submitted records continue to show actual completed-by names and actual completion timestamps.
+- Checks due later today or on future dates are not marked missing prematurely.
+- Missing individual answers within submitted checklists are retained as exceptions; unsubmitted tasks appear once as missing-task exceptions rather than one exception per checklist question.
+- Hot Food holding readings require a recorded check time, with each reading used at most once per product/session; historical ambiguous readings are not treated as measurements.
+- Report titles reflect nonweekly selected periods and redundant single-week subheadings are removed; printed superscript and staff rows are more compact.
+- Staff App and historical Firestore records unchanged. Live PDF output and database record mapping should be verified in the Manager App.
