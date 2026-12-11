@@ -12,7 +12,7 @@ import {initReports} from './reports.js';
 import {initHotFoodManager} from './hot-food-manager.js';
 import {ensureHotFoodDay} from './hot-food-engine.js';
 import {initSpecialManager} from './special-manager.js';
-import {ensureSpecialTasksForDate,ensureSafeUpgrades} from './special-tasks.js';
+import {ensureSpecialTasksForDate,ensureSafeUpgrades,syncPendingComplianceWithAvailability} from './special-tasks.js';
 import {reportCategoryForTask} from './task-category.js';
 import {getHotFoodConfig} from './hot-food-store.js';
 import {initUnifiedScheduleWorkspace} from './weekly-workspace.js';
@@ -888,7 +888,15 @@ $('#saveAvailability').onclick=async()=>{
   try{
     await saveStaffAvailability(next,user);
     staffAvailability=next;
-    setInlineMessage($('#availabilityResult'),'✓ Staff availability saved. Staff Assignment will now use these hours.','success');
+    let syncText='';
+    try{
+      const result=await syncPendingComplianceWithAvailability(next);
+      syncText=` Updated ${result.changed} pending Compliance assignment(s) for the next 90 days.`;
+    }catch(syncError){
+      console.error('Daily Safety sync failed after availability was saved',syncError);
+      syncText=' Daily Safety sync needs retry.';
+    }
+    setInlineMessage($('#availabilityResult'),'✓ Staff availability saved.'+syncText,'success');
     showToast('Staff availability saved.','success');
     if(!$('#bulk').hidden) await loadBulkSetup();
   }catch(error){

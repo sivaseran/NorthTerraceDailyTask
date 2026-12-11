@@ -93,13 +93,13 @@ export const COMPLIANCE_STANDARD=[
 ];
 // V4.5.22 — reconcile only eligible, pending Daily Safety occurrences. 
 // Completed, cancelled, explicitly date-overridden and shift-covered records are immutable here.
-async function reconcilePendingDailySafety(date,expected){
+async function reconcilePendingCompliance(date,key,expected){
   if(date<todayISO()||!expected.assignedTo)return false;
-  const ref=doc(db,'dailyTasks',`comp_${date}_daily`);
+  const ref=doc(db,'dailyTasks',`comp_${date}_${key}`);
   return runTransaction(db,async tx=>{
     const snap=await tx.get(ref);if(!snap.exists())return false;
     const current=snap.data();
-    if(current.specialType!=='compliance'||current.complianceRuleId!=='daily'||current.status!=='pending'||current.dayOnlyOverride||(current.originalAssignedTo&&current.assignedTo!==current.originalAssignedTo)||current.shiftCoverRuleId||current.shiftCoverScope||current.assignmentLocked)return false;
+    if(current.specialType!=='compliance'||current.complianceRuleId!==key||current.status!=='pending'||current.dayOnlyOverride||(current.originalAssignedTo&&current.assignedTo!==current.originalAssignedTo)||current.shiftCoverRuleId||current.shiftCoverScope||current.assignmentLocked)return false;
     if(current.assignedTo===expected.assignedTo&&current.sourceTime===expected.sourceTime)return false;
     tx.update(ref,{assignedTo:expected.assignedTo,assignedName:expected.assignedName,
       originalAssignedTo:expected.assignedTo,originalAssignedName:expected.assignedName,
@@ -136,15 +136,14 @@ export async function ensureComplianceTasks(date){
     const rule=COMPLIANCE_STANDARD.find(r=>r.key===key),owner=await stableComplianceOwner(key,day,worker,computedTime);
     const candidate=cfg.scheduleOverrides?.[key]?.[day]||{};
     const override=String(candidate.effectiveFrom||'0000-01-01')<=date?candidate:{};
-    // Daily Safety follows the current weekday rota/rotation candidate unless the Manager
-    // has explicitly specified a dated Compliance override. Other check types retain
-    // their established ownership behaviour for compatibility.
-    const rotaCandidate=key==='daily'&&worker?.u?.id?worker.u.id:null;
+    // Rota-driven Compliance checks use the currently available staff and shift times.
+    // The fixed weekly check retains its configured weekday owner.
+    const rotaCandidate=key!=='weekly'&&worker?.u?.id?worker.u.id:null;
     const configuredRotation=key==='daily'&&cfg.dailySafetyRotationStaffId?cfg.dailySafetyRotationStaffId:null;
     const autoStaffId=configuredRotation||rotaCandidate||owner.id;
-    const assignedTo=override.staffId??autoStaffId,time=override.time||(key==='daily'&&worker?.start?worker.start:owner.time),person=names.get(assignedTo)||worker?.u?.name||owner.name;
+    const assignedTo=override.staffId??autoStaffId,time=override.time||(key!=='weekly'&&worker?.u?.id?computedTime:owner.time),person=names.get(assignedTo)||worker?.u?.name||owner.name;
     const assignmentSource=override.staffId?'compliance_override':configuredRotation?'rotation_placeholder':rotaCandidate?'rota':'legacy';
-    if(key==='daily')await reconcilePendingDailySafety(date,{assignedTo,assignedName:person,sourceTime:time,slotId:override.slotId||slotForClock(time,date),assignmentSource});
+    if(key!=='weekly')await reconcilePendingCompliance(date,key,{assignedTo,assignedName:person,sourceTime:time,slotId:override.slotId||slotForClock(time,date),assignmentSource});
     await upsertTask(`comp_${date}_${key}`,{date,specialType:'compliance',complianceType:rule.type,complianceRuleId:key,reportCategory:rule.type==='temperature'?'Temperature Log':rule.type==='daily'?'Daily Safety':rule.type==='weekly'?'Weekly Safety':'SFBB',taskName:cfg.taskNames?.[key]||rule.name,slotId:override.slotId||slotForClock(time,date),sourceTime:time,effortMinutes:Number(override.effortMinutes??cfg.effortMinutes?.[key]??rule.effort),originalAssignedTo:assignedTo,originalAssignedName:person,assignedTo,assignedName:person,assignmentSource,photoRequired:false,temperatureRequired:false,recurring:true,checkpoint:'',checklistSnapshot:rule.type==='daily'?[...(cfg.dailyItems||[])]:rule.type==='weekly'?[...(cfg.weeklyItems||[])]:rule.type==='sfbb_open'?[...(cfg.sfbbOpening||[])]:rule.type==='sfbb_close'?[...(cfg.sfbbClosing||[])]:[]});
   }
   for(const t of cfg.customTasks||[]){
@@ -190,6 +189,48 @@ export async function updateComplianceRecurringRule(key,day,changes,effectiveFro
   }
   await audit('compliance_recurring_change',{key,day,effectiveFrom,changes,exceptionDecisions,touched},actor?.name||'Manager');
   return {changed:touched};
+}
+
+// Re-evaluate saved, pending Daily Safety assignments after the availability table changes.
+// The weekly table is authoritative for future rota-driven tasks; explicit overrides win.
+// Historical dates and completed/cancelled records are NEVER rewritten.
+export async function syncPendingComplianceWithAvailability(week){
+  const cfg=await getComplianceConfig();
+  if(cfg.enabled===false)return {changed:0,skipped:0};
+  const [staff,rows]=await Promise.all([
+    getUsers(),getDocs(query(collection(db,'dailyTasks'),where('date','>=',todayISO()),where('date','<=',addDaysISO(todayISO(),90))))
+  ]);
+  const names=new Map(staff.map(x=>[x.id,x.name||x.id]));
+  let changed=0,skipped=0;
+  for(const snap of rows.docs){
+    const t=snap.data(),key=t.complianceRuleId;
+    if(t.specialType!=='compliance'||!['temp_am','temp_pm','daily','sfbb_open','sfbb_close'].includes(key))continue;
+    if(t.status!=='pending'||t.dayOnlyOverride||t.shiftCoverRuleId||t.shiftCoverScope||t.assignmentLocked||
+       (t.originalAssignedTo&&t.assignedTo!==t.originalAssignedTo)){skipped++;continue}
+    const day=dayName(t.date),weekday=DAY[day],workers=[];
+    for(const person of staff.filter(p=>p.active!==false&&(p.role==='staff'||p.role==='assignee')))
+      for(const shift of parseShifts(week?.[person.id]?.[weekday]||''))workers.push({u:person,...shift});
+    workers.sort((a,b)=>a.start.localeCompare(b.start));
+    const unique=[];for(const row of workers)if(!unique.some(v=>v.u.id===row.u.id))unique.push(row);
+    const first=workers[0],last=[...workers].sort((a,b)=>b.end.localeCompare(a.end))[0];
+    let chosen=key==='daily'?(unique[1]||unique[0]):['temp_pm','sfbb_close'].includes(key)?last:first;
+    if(key==='daily'&&day==='Sun')chosen=workers.find(r=>r.u.id===cfg.sundayDailyStaffId)||chosen;
+    const candidate=cfg.scheduleOverrides?.[key]?.[day]||{};
+    const override=String(candidate.effectiveFrom||'0000-01-01')<=t.date?candidate:{};
+    const rotation=key==='daily'?cfg.dailySafetyRotationStaffId:null;
+    const staffId=override.staffId??rotation??chosen?.u.id;
+    if(!staffId){skipped++;continue}
+    const computed=chosen?(key==='temp_pm'?minusMinutes(chosen.end,30):key==='sfbb_close'?minusMinutes(chosen.end,20):chosen.start):null;
+    const time=override.time||(chosen?computed:t.sourceTime)||t.sourceTime||'08:00';
+    const person=names.get(staffId)||'Unassigned';
+    const changedRow=await reconcilePendingCompliance(t.date,key,{
+      assignedTo:staffId,assignedName:person,sourceTime:time,
+      slotId:override.slotId||slotForClock(time,t.date),
+      assignmentSource:override.staffId?'compliance_override':rotation?'rotation_placeholder':'rota'
+    });
+    if(changedRow)changed++;
+  }
+  return {changed,skipped};
 }
 
 export async function ensureSpecialTasksForDate(date){

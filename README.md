@@ -57,3 +57,12 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - Unsubmitted Compliance records continue to display scheduled name/time with * instead of presenting a false completion.
 - Print footnote is moved into the report header to prevent orphan-only pages; exception tables deduplicate matching entries, and unconfirmed waste uses an available system balance as an estimate.
 - All changes are read-only regarding historical completed records. Validation against actual dated rota records and browser print behaviour remains required.
+
+
+### V4.5.22 availability-save integration
+- After Manager saves Staff Availability, automatically reconcile existing **pending** AM/PM Temperature, Daily Safety and SFBB Opening/Closing tasks for today through 90 days ahead, using their effective weekday shift assignment rules.
+- Opening/AM = first available shift; Daily Safety = second distinct available staff member (with existing Sunday preference); PM/Closing = latest finishing shift. Explicit Compliance schedule overrides take precedence.
+- Newly generated Compliance tasks use the same rota calculation. Completed/cancelled tasks, per-day overrides, shift covers and historical dates are excluded from automatic rewrites.
+- The manager receives the count of updated assignments. Failed synchronisation is reported separately from a successfully saved availability table.
+- Historical 8 December 2026 still requires a dated, audited correction; it is not silently backfilled from today's weekly availability.
+- Browser PDF pagination and live Firestore permissions remain to be checked after release.

@@ -1,4 +1,4 @@
-const CACHE='north-terrace-general-v4-5-22-manager-reports-candidate-20261211';
+const CACHE='north-terrace-general-v4-5-22-availability-sync-20261211';
 const CACHE_PREFIX='north-terrace-general-';
 const ASSETS=[
   '/NorthTerraceDailyTask/',
