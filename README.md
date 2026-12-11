@@ -75,3 +75,10 @@ North Terrace Daily Task is a browser-based operations board and manager workspa
 - Manager Staff Availability Save recalculates eligible pending Compliance and Initial Cooking assignments within 90 days; explicit per-day assignments, completed/cancelled tasks and covered tasks are protected.
 - Historical records are untouched. Future reports read saved assignments, preserving actual completion records.
 - Live browser/Firestore reconciliation still requires confirmation following GitHub Pages publishing.
+
+
+## V4.5.24 — Simple corrective action when temperature recheck still fails
+- If a temperature's first reading exceeds its configured limit, require a recheck. If that recheck also exceeds the limit, require one short corrective-action choice (or Other text) and WhatsApp management-reporting confirmation before saving.
+- A recovered recheck can be submitted without the extra fields. Both actual measured temperatures are retained.
+- New Compliance Exception Reports distinguish recovered and still-out-of-range rechecks, showing corrective action and management confirmation for the latter. Historical records are not rewritten; older exception details remain in their prior format.
+- Legacy Sunday rotation helper code remains, but general Sunday task assignments use manager-configured schedule rather than automatically applying the old rotation. Cleaning rotation of *areas* is a different feature and is unchanged.

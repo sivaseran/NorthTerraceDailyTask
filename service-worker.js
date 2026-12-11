@@ -1,4 +1,4 @@
-const CACHE='north-terrace-general-v4-5-23-morning-assignments-20261211';
+const CACHE='north-terrace-general-v4-5-24-recheck-actions-20261211';
 const CACHE_PREFIX='north-terrace-general-';
 const ASSETS=[
   '/NorthTerraceDailyTask/',

@@ -31,28 +31,49 @@ export async function completeComplianceTask(task,user){
       completedAt:new Date(),updatedAt:new Date()}
   });
   if(task.complianceType==='temperature'){
-    const rows=(cfg.tempPoints||[]).map(p=>`<div class="temp-entry" data-id="${esc(p.id)}" data-type="${esc(p.type)}" data-limit="${Number(p.limit)}"><label>${esc(p.name)} <small>Expected ≤ ${Number(p.limit)}°C</small><input type="number" step="0.1" data-reading required placeholder="°C"></label><div data-recheck hidden><label>Recheck temperature<input type="number" step="0.1" data-recheck-value placeholder="°C"></label><p class="warning-text">Outside expected range — recheck and report to management.</p><label class="form-check"><input type="checkbox" data-aware> <span>I have informed management via the official WhatsApp channel</span></label></div></div>`).join('');
+    const actions=['Checked and closed the equipment door','Checked airflow and loading','Moved affected stock to a working fridge/freezer','Isolated affected stock','Removed unsafe stock from sale','Reported equipment fault','Other'];
+    const rows=(cfg.tempPoints||[]).map(p=>`<div class="temp-entry" data-id="${esc(p.id)}" data-type="${esc(p.type)}" data-limit="${Number(p.limit)}"><label>${esc(p.name)} <small>Expected ≤ ${Number(p.limit)}°C</small><input type="number" step="0.1" data-reading required placeholder="°C"></label><div data-recheck hidden><label>Recheck temperature<input type="number" step="0.1" data-recheck-value placeholder="°C"></label><div data-still-out hidden><p class="warning-text">Recheck is still outside the allowed range. Select the corrective action taken and confirm management was informed.</p><label>Corrective action taken<select data-action><option value="">Select corrective action</option>${actions.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></label><label data-other-wrap hidden>Other action<input type="text" data-other placeholder="Briefly describe the action"></label><label class="form-check"><input type="checkbox" data-aware> <span>I have informed management via the official WhatsApp channel</span></label></div></div></div>`).join('');
     const promise=openForm(task.taskName,`<p>Enter the actual temperatures for every unit.</p>${rows}`,async w=>{
       const temperatures=[];
       for(const r of w.querySelectorAll('.temp-entry')){
         const input=r.querySelector('[data-reading]');
         if(input.value.trim()===''||!Number.isFinite(Number(input.value)))throw new Error('Enter all temperature readings.');
-        const reading=Number(input.value),bad=reading>Number(r.dataset.limit);let recheck=null;
-        if(bad){const v=r.querySelector('[data-recheck-value]');
-          if(v.value.trim()===''||!Number.isFinite(Number(v.value))||!r.querySelector('[data-aware]').checked)throw new Error('Enter the recheck temperature and confirm management was informed via WhatsApp.');
+        const reading=Number(input.value),limit=Number(r.dataset.limit),bad=reading>limit;
+        let recheck=null,correctiveAction='',managementReported=false;
+        if(bad){
+          const v=r.querySelector('[data-recheck-value]');
+          if(v.value.trim()===''||!Number.isFinite(Number(v.value)))throw new Error('Enter the recheck temperature for '+r.dataset.id+'.');
           recheck=Number(v.value);
+          if(recheck>limit){
+            const chosen=r.querySelector('[data-action]').value;
+            const other=r.querySelector('[data-other]').value.trim();
+            if(!chosen||(chosen==='Other'&&!other))throw new Error('Select the corrective action taken for '+r.dataset.id+'.');
+            if(!r.querySelector('[data-aware]').checked)throw new Error('Confirm management was informed via WhatsApp for '+r.dataset.id+'.');
+            correctiveAction=chosen==='Other'?other:chosen;
+            managementReported=true;
+          }
         }
-        temperatures.push({id:r.dataset.id,reading,recheck,outOfRange:bad});
+        temperatures.push({id:r.dataset.id,reading,recheck,outOfRange:bad,recheckOutOfRange:bad&&recheck>limit,correctiveAction,managementReported});
       }
       await store({temperatures});
     });
     const w=[...document.querySelectorAll('.compliance-modal-backdrop')].at(-1);
-    w.querySelectorAll('[data-reading]').forEach(input=>input.oninput=()=>{
-      const r=input.closest('.temp-entry'),bad=input.value.trim()!==''&&Number(input.value)>Number(r.dataset.limit);
+    const refresh=r=>{
+      const reading=r.querySelector('[data-reading]').value;
+      const bad=reading.trim()!==''&&Number(reading)>Number(r.dataset.limit);
       r.querySelector('[data-recheck]').hidden=!bad;
+      const recheck=r.querySelector('[data-recheck-value]').value;
+      r.querySelector('[data-still-out]').hidden=!bad||recheck.trim()===''||Number(recheck)<=Number(r.dataset.limit);
+      r.querySelector('[data-other-wrap]').hidden=r.querySelector('[data-action]').value!=='Other';
+    };
+    w.querySelectorAll('.temp-entry').forEach(r=>{
+      r.querySelector('[data-reading]').oninput=()=>refresh(r);
+      r.querySelector('[data-recheck-value]').oninput=()=>refresh(r);
+      r.querySelector('[data-action]').onchange=()=>refresh(r);
     });
     return promise;
   }
+
   const list=Array.isArray(task.checklistSnapshot)&&task.checklistSnapshot.length?task.checklistSnapshot:task.complianceType==='daily'?cfg.dailyItems:task.complianceType==='weekly'?cfg.weeklyItems:task.complianceType==='sfbb_open'?cfg.sfbbOpening:task.complianceType==='sfbb_close'?cfg.sfbbClosing:(cfg.customTasks||[]).find(x=>'custom_'+x.id===task.complianceRuleId)?.items||[];
   if(!Array.isArray(list)||!list.length)throw new Error('The checklist is not configured. Ask the manager.');
   // SFBB Opening and Closing use the same item-by-item response form as

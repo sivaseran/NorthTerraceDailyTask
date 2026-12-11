@@ -46,7 +46,13 @@ function complianceWeek(records,tasks,cfg,start,end){
    const points=new Map((cfg.tempPoints||[]).map(p=>[p.id,p]));
    for(const {record} of entries)for(const temp of record?.result?.temperatures||[])if(!points.has(temp.id))points.set(temp.id,{id:temp.id,name:temp.id});
    for(const [id,p] of points){
-    body+=`<tr><td>${s(p.name||id)} (°C)</td>${cols(({task,record})=>{const measured=(record?.result?.temperatures||[]).find(v=>v.id===id);if(!measured||!has(measured.reading)){if(record)issues.push({date:task.date,type:'Temperature not recorded',name:title,staff:assigned(task),detail:p.name||id});return star(has(p.limit)?p.limit:'NR')}if(measured.outOfRange)issues.push({date:task.date,type:'Out-of-range temperature',name:title,staff:actualStaff(record),detail:`${p.name||id}: ${measured.reading}°C, recheck ${has(measured.recheck)?measured.recheck:'not recorded'}`});return `${s(measured.reading)}${has(measured.recheck)?' / '+s(measured.recheck):''}`})}</tr>`;
+    body+=`<tr><td>${s(p.name||id)} (°C)</td>${cols(({task,record})=>{const measured=(record?.result?.temperatures||[]).find(v=>v.id===id);if(!measured||!has(measured.reading)){if(record)issues.push({date:task.date,type:'Temperature not recorded',name:title,staff:assigned(task),detail:p.name||id});return star(has(p.limit)?p.limit:'NR')}if(measured.outOfRange){
+      const base=`${p.name||id}: ${measured.reading}°C, recheck ${has(measured.recheck)?measured.recheck+'°C':'not recorded'}`;
+      const newRecord=Object.prototype.hasOwnProperty.call(measured,'recheckOutOfRange');
+      const status=newRecord?(measured.recheckOutOfRange?'Still out of range':'Recovered after recheck'):'';
+      const details=measured.recheckOutOfRange?` · Corrective action: ${measured.correctiveAction||'not recorded'} · Management informed: ${measured.managementReported?'Yes':'No'}`:'';
+      issues.push({date:task.date,type:measured.recheckOutOfRange?'Temperature remains out of range':'Out-of-range temperature',name:title,staff:actualStaff(record),detail:base+(status?' · '+status:'')+details});
+     }return `${s(measured.reading)}${has(measured.recheck)?' / '+s(measured.recheck):''}`})}</tr>`;
    }
   }else{
    const configured=kind==='daily'?cfg.dailyItems:kind==='weekly'?cfg.weeklyItems:kind==='sfbb_open'?cfg.sfbbOpening:kind==='sfbb_close'?cfg.sfbbClosing:[];
